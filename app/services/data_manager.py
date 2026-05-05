@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from collections import Counter
+from typing import Optional
+
+from app.models import QzoneData, User
+from app.utils.logger import log
+
+
+def classify_messages(data: QzoneData):
+    if not data.now_login_user:
+        return
+
+    login_uin = data.now_login_user.uin
+    login_name = data.now_login_user.username
+
+    seen_content = set()
+    seen_friends = set()
+
+    for msg in data.messages:
+        if not msg.content:
+            continue
+        key = msg.content
+        if key in seen_content:
+            continue
+        seen_content.add(key)
+
+        if msg.user and msg.user.uin not in seen_friends:
+            data.friends.append(msg.user)
+            seen_friends.add(msg.user.uin)
+
+        for c in msg.comments:
+            if c.user and c.user.uin not in seen_friends:
+                data.friends.append(c.user)
+                seen_friends.add(c.user.uin)
+
+        if msg.msg_type == "留言":
+            data.leaves.append(msg)
+        elif msg.msg_type == "转发":
+            data.forward.append(msg)
+        elif msg.msg_type == "说说" or (msg.user and msg.user.uin == login_uin):
+            if msg.user is None:
+                msg.user = data.now_login_user
+            data.user_says.append(msg)
+        else:
+            data.other.append(msg)
+
+    data.user_says.sort(key=lambda x: x.time if x.time else __import__("datetime").datetime.min, reverse=True)
+    data.leaves.sort(key=lambda x: x.time if x.time else __import__("datetime").datetime.min, reverse=True)
+    data.forward.sort(key=lambda x: x.time if x.time else __import__("datetime").datetime.min, reverse=True)
+    data.other.sort(key=lambda x: x.time if x.time else __import__("datetime").datetime.min, reverse=True)
+
+    user_counter = Counter(
+        (msg.user.username, msg.user.uin)
+        for msg in data.messages
+        if msg.user and msg.user.uin != login_uin
+    )
+    data.most_interactive_users = user_counter.most_common(10)
+
+    log(f"分类完成：说说 {len(data.user_says)} 条，留言 {len(data.leaves)} 条，转发 {len(data.forward)} 条，其他 {len(data.other)} 条", "success")
