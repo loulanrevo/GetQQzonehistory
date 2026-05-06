@@ -19,6 +19,7 @@ from app.ui.pages.login import LoginPage
 from app.ui.pages.messages import create_messages_page
 from app.ui.pages.pictures import create_pictures_page
 from app.ui.pages.welcome import create_welcome_page
+from app.ui.theme import theme
 from app.utils.file_utils import create_user_dir, save_image
 from app.utils.logger import log, set_ui_refs
 
@@ -30,17 +31,24 @@ class QzoneApp:
         self.client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
         self.login_page: Optional[LoginPage] = None
         self.log_ref = ft.Ref[ft.Text]()
-        self.content_area = ft.Container(expand=True, padding=20, border_radius=10, col=10)
+        self.content_area = ft.Container(
+            expand=True,
+            padding=theme.SPACING["lg"],
+            border_radius=theme.BORDER_RADIUS["xlarge"],
+            col=10,
+            bgcolor=theme.COLORS["background"],
+        )
         self.tabs: ft.Column = None
 
     def build(self):
-        self.page.title = f"QQ空间历史内容获取 v{cfg.VERSION}"
+        self.page.title = f"Qzone History v{cfg.VERSION}"
+        self.page.bgcolor = theme.COLORS["background"]
         self.page.horizontal_alignment = ft.CrossAxisAlignment.START
         self.page.vertical_alignment = ft.MainAxisAlignment.CENTER
-        self.page.padding = ft.Padding.only(left=20, top=20, right=20, bottom=5)
+        self.page.padding = ft.Padding(left=20, top=20, right=20, bottom=5)
         self.page.window.min_height = 700
         self.page.window.min_width = 1200
-        self.page.theme = ft.Theme(font_family="Microsoft YaHei")
+        self.page.theme = ft.Theme(font_family="Microsoft YaHei", color_scheme_seed=theme.COLORS["primary"])
 
         set_ui_refs(self.log_ref, self.page)
 
@@ -51,43 +59,89 @@ class QzoneApp:
         user_info = ft.Container(
             content=ft.Column(
                 controls=[
-                    ft.Image(src=logo_path, width=80, height=80, border_radius=100) if logo_path else ft.Icon(ft.Icons.PERSON, size=80),
-                    ft.Text("未登录", size=20, weight="bold"),
+                    ft.Container(
+                        content=ft.Image(src=logo_path, width=72, height=72, fit=ft.BoxFit.COVER, border_radius=theme.BORDER_RADIUS["full"]) if logo_path else ft.Icon(ft.Icons.PERSON, size=64, color=theme.COLORS["text_secondary"]),
+                        width=80,
+                        height=80,
+                        border_radius=theme.BORDER_RADIUS["full"],
+                        bgcolor=theme.COLORS["divider"],
+                        alignment=ft.Alignment.CENTER,
+                    ),
+                    ft.Text("未登录", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                    ft.Text("QQ空间历史获取工具", size=12, color=theme.COLORS["text_tertiary"]),
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=12,
             ),
             width=200,
-            padding=20,
+            padding=theme.SPACING["lg"],
+            bgcolor=theme.COLORS["surface"],
+            border_radius=theme.BORDER_RADIUS["xlarge"],
         )
+
+        nav_items = [
+            {"icon": ft.Icons.DOWNLOAD_ROUNDED, "label": "获取内容", "data": "GetContent"},
+            {"icon": ft.Icons.CHAT_BUBBLE_OUTLINED, "label": "说说列表", "data": "User"},
+            {"icon": ft.Icons.COMMENT_OUTLINED, "label": "留言列表", "data": "Leave"},
+            {"icon": ft.Icons.PEOPLE_OUTLINED, "label": "好友列表", "data": "Friends"},
+            {"icon": ft.Icons.SHARE_OUTLINED, "label": "转发列表", "data": "Forward"},
+            {"icon": ft.Icons.MORE_HORIZ, "label": "其他列表", "data": "Other"},
+            {"icon": ft.Icons.PHOTO_LIBRARY_OUTLINED, "label": "照片墙", "data": "Pictures"},
+            {"icon": ft.Icons.FOLDER_OUTLINED, "label": "本地文件", "data": "LocalFiles"},
+        ]
 
         self.tabs = ft.Column(
             controls=[
-                ft.Button("获取内容", on_click=self._on_tab_click, data="GetContent", width=self.page.width),
-                ft.Button("说说列表", on_click=self._on_tab_click, data="User", width=self.page.width, disabled=True),
-                ft.Button("留言列表", on_click=self._on_tab_click, data="Leave", width=self.page.width, disabled=True),
-                ft.Button("好友列表", on_click=self._on_tab_click, data="Friends", width=self.page.width, disabled=True),
-                ft.Button("转发列表", on_click=self._on_tab_click, data="Forward", width=self.page.width, disabled=True),
-                ft.Button("其他列表", on_click=self._on_tab_click, data="Other", width=self.page.width, disabled=True),
-                ft.Button("照片墙", on_click=self._on_tab_click, data="Pictures", width=self.page.width, disabled=True),
-                ft.Button("本地文件", on_click=self._on_tab_click, data="LocalFiles", width=self.page.width),
-                ft.Button("退出登录", on_click=self._on_tab_click, data="Logout", width=self.page.width),
+                ft.ElevatedButton(
+                    content=ft.Row(
+                        [
+                            ft.Icon(item["icon"], size=20),
+                            ft.Text(item["label"], size=14),
+                        ],
+                        spacing=10,
+                    ),
+                    on_click=self._on_tab_click,
+                    data=item["data"],
+                    width=self.page.width,
+                    **(theme.get_sidebar_item_style(item["data"] == "GetContent")),
+                )
+                for item in nav_items
+            ]
+            + [
+                ft.Divider(height=1, color=theme.COLORS["divider"]),
+                ft.ElevatedButton(
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.LOGOUT, size=20, color=theme.COLORS["error"]),
+                            ft.Text("退出登录", size=14, color=theme.COLORS["error"]),
+                        ],
+                        spacing=10,
+                    ),
+                    on_click=self._on_tab_click,
+                    data="Logout",
+                    width=self.page.width,
+                    style=ft.ButtonStyle(
+                        bgcolor={},
+                        shape=ft.RoundedRectangleBorder(radius=theme.BORDER_RADIUS["medium"]),
+                        padding=ft.Padding(left=16, right=16, top=12, bottom=12),
+                    ),
+                ),
             ],
-            alignment="center",
-            spacing=10,
+            alignment="start",
+            spacing=4,
         )
 
         left_panel = ft.Container(
             content=ft.Column(
                 controls=[user_info, self.tabs],
-                spacing=20,
+                spacing=theme.SPACING["lg"],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 scroll=ft.ScrollMode.HIDDEN,
             ),
-            alignment=ft.Alignment.CENTER,
+            alignment=ft.Alignment.TOP_CENTER,
             col=2,
-            border_radius=10,
-            padding=10,
+            padding=theme.SPACING["md"],
         )
 
         self.content_area.content = create_welcome_page()
@@ -96,9 +150,10 @@ class QzoneApp:
             controls=[left_panel, self.content_area],
             expand=True,
             alignment="start",
+            spacing=0,
         )
 
-        log_text = ft.Text(ref=self.log_ref, size=12, color="blue")
+        log_text = ft.Text(ref=self.log_ref, size=11, color=theme.COLORS["text_tertiary"])
         self.page.add(main_layout)
         self.page.add(log_text)
         log("应用启动完成", "success")
@@ -112,16 +167,24 @@ class QzoneApp:
                 if hasattr(user_container, "content") and hasattr(user_container.content, "controls"):
                     controls = user_container.content.controls
                     if len(controls) >= 2:
-                        if isinstance(controls[0], ft.Image):
-                            controls[0].src = user.avatar_url
-                        elif isinstance(controls[0], ft.Icon):
-                            controls[0] = ft.Image(src=user.avatar_url, width=80, height=80, border_radius=100)
+                        if isinstance(controls[0], ft.Container) and isinstance(controls[0].content, ft.Image):
+                            controls[0].content.src = user.avatar_url
+                        elif isinstance(controls[0].content, ft.Icon):
+                            controls[0] = ft.Container(
+                                content=ft.Image(src=user.avatar_url, width=72, height=72, fit=ft.BoxFit.COVER, border_radius=theme.BORDER_RADIUS["full"]),
+                                width=80,
+                                height=80,
+                                border_radius=theme.BORDER_RADIUS["full"],
+                                bgcolor=theme.COLORS["divider"],
+                                alignment=ft.Alignment.CENTER,
+                            )
                         controls[1].value = user.username
 
     def _unlock_tabs(self):
         if self.tabs:
             for tab in self.tabs.controls:
-                tab.disabled = False
+                if not isinstance(tab, ft.Divider) and hasattr(tab, "disabled"):
+                    tab.disabled = False
 
     def _on_tab_click(self, e):
         tab_data = e.control.data
@@ -246,6 +309,10 @@ class QzoneApp:
                 self.qzone_data.friends = friends
 
             classify_messages(self.qzone_data)
+
+            if self.qzone_data.save_path:
+                self._auto_export()
+
             self._unlock_tabs()
             self._show_dashboard()
             log(f"获取完成！共 {len(self.qzone_data.messages)} 条记录", "success")
@@ -257,7 +324,7 @@ class QzoneApp:
         self.qzone_data.reset()
         self._update_user_info()
         for tab in self.tabs.controls:
-            if tab.data not in ("GetContent", "Logout", "LocalFiles"):
+            if isinstance(tab, ft.ElevatedButton) and hasattr(tab, "data") and tab.data not in ("GetContent", "Logout", "LocalFiles"):
                 tab.disabled = True
         self.content_area.content = create_welcome_page()
         self.page.update()
@@ -266,6 +333,21 @@ class QzoneApp:
     def _on_save_image(self, url: str, file_name: str):
         if self.qzone_data.save_path:
             self.page.run_task(save_image, self.client, url, file_name, self.qzone_data.save_path)
+
+    def _auto_export(self):
+        from app.services.exporter import ExportService
+        data = self.qzone_data
+        if data.user_says:
+            ExportService.export_html(data, data.user_says, "说说列表")
+            ExportService.export_markdown(data, data.user_says, "说说列表")
+        if data.leaves:
+            ExportService.export_html(data, data.leaves, "留言列表")
+            ExportService.export_markdown(data, data.leaves, "留言列表")
+        if data.forward:
+            ExportService.export_markdown(data, data.forward, "转发列表")
+        if data.friends:
+            ExportService.export_json(data, data.friends, "好友列表")
+        log("已自动导出HTML和Markdown到下载目录", "success")
 
     def _open_save_dir(self, e=None):
         target = self.qzone_data.save_path or os.getcwd()

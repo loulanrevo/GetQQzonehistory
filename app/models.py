@@ -36,13 +36,25 @@ class Comment:
     user: Optional[User] = None
     time: Optional[datetime] = None
     content: Optional[str] = None
+    comment_type: int = 0
+    reply_to: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
             "username": self.user.username if self.user else None,
+            "uin": self.user.uin if self.user else None,
+            "avatar_url": self.user.avatar_url if self.user else None,
             "time": str(self.time) if self.time else None,
             "content": self.content,
+            "type": self.comment_type,
+            "reply_to": self.reply_to,
         }
+
+    def display_text(self) -> str:
+        name = self.user.username if self.user else "未知"
+        if self.reply_to:
+            return f"{name} 回复 @{self.reply_to}：{self.content or ''}"
+        return f"{name}：{self.content or ''}"
 
 
 @dataclass
@@ -54,6 +66,12 @@ class Message:
     images: list[str] = field(default_factory=list)
     comments: list[Comment] = field(default_factory=list)
     forward_content: Optional[str] = None
+    topic_id: str = ""
+    videos: list[str] = field(default_factory=list)
+    music: list[dict] = field(default_factory=list)
+    location: str = ""
+    has_full_content: bool = True
+    pic_total: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -64,6 +82,13 @@ class Message:
             "images": json.dumps(self.images, ensure_ascii=False) if self.images else "",
             "comments": [c.to_dict() for c in self.comments],
             "avatar_url": self.user.avatar_url if self.user else None,
+            "forward_content": self.forward_content,
+            "topic_id": self.topic_id,
+            "videos": json.dumps(self.videos, ensure_ascii=False) if self.videos else "",
+            "music": json.dumps(self.music, ensure_ascii=False) if self.music else "",
+            "location": self.location,
+            "has_full_content": self.has_full_content,
+            "pic_total": self.pic_total,
         }
 
 

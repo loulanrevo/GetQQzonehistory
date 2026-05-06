@@ -11,6 +11,8 @@ LOGIN_SUCCESS_URL = "https://qzs.qq.com/qzone/v5/loginsucc.html?para=izone"
 PORTRAIT_URL = "https://r.qzone.qq.com/fcg-bin/cgi_get_portrait.fcg"
 
 MSGLIST_URL = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
+MSGDETAIL_URL = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
+PICS_URL = "https://user.qzone.qq.com/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_get_pics_v6"
 BOARD_URL = "https://user.qzone.qq.com/proxy/domain/m.qzone.qq.com/cgi-bin/new/get_msglist"
 FRIENDS_URL = "https://user.qzone.qq.com/proxy/domain/r.qzone.qq.com/cgi-bin/tfriend/friend_show_qqfriends.cgi"
 VISITOR_URL = "https://user.qzone.qq.com/proxy/domain/g.qzone.qq.com/cgi-bin/getVisitorList"

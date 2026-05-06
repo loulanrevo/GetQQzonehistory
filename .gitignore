@@ -20,5 +20,6 @@ log.txt
 error_log.txt
 [0-9]*/
 hexo_posts/
+example/
 *.manifest
 *.spec

@@ -7,6 +7,7 @@ from datetime import datetime
 
 import flet as ft
 
+from app.ui.theme import theme
 from app.utils.logger import log
 
 
@@ -18,41 +19,41 @@ class LocalFilesPage:
         self.file_picker = ft.FilePicker()
         self.page.services.append(self.file_picker)
 
-        self.selected_file_info = ft.Text("未选择文件", size=14)
+        self.selected_file_info = ft.Text("未选择文件", size=14, color=theme.COLORS["text_secondary"])
         self.file_content_area = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True)
-        self.convert_status = ft.Text("", size=14, color=ft.Colors.GREEN)
+        self.convert_status = ft.Text("", size=14, color=theme.COLORS["success"])
 
     def build(self) -> ft.Column:
         return ft.Column(
             [
-                ft.Text("本地文件管理", size=24, weight="bold"),
-                ft.Divider(height=20),
-                ft.Row(
-                    [
-                        ft.Button("选择文件", icon=ft.Icons.FOLDER_OPEN, on_click=self._pick_file),
-                        ft.Button("用系统程序打开", icon=ft.Icons.OPEN_IN_NEW, on_click=self._open_external),
-                        ft.Button("打开下载目录", icon=ft.Icons.FOLDER, on_click=self._open_dir),
-                    ],
-                    spacing=10,
-                    wrap=True,
+                ft.Text("本地文件管理", size=22, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
+                ft.Container(height=8),
+                _build_action_group("文件操作", [
+                    {"icon": ft.Icons.FOLDER_OPEN, "label": "选择文件", "on_click": self._pick_file},
+                    {"icon": ft.Icons.OPEN_IN_NEW, "label": "系统打开", "on_click": self._open_external},
+                    {"icon": ft.Icons.FOLDER, "label": "下载目录", "on_click": self._open_dir},
+                ]),
+                ft.Container(height=12),
+                _build_action_group("格式转换", [
+                    {"icon": ft.Icons.SWAP_HORIZ, "label": "转Hexo格式", "on_click": self._convert_hexo},
+                    {"icon": ft.Icons.FOLDER_SPECIAL, "label": "Hexo目录", "on_click": self._open_hexo_dir},
+                ]),
+                ft.Container(height=16),
+                ft.Container(
+                    content=self.selected_file_info,
+                    padding=theme.SPACING["md"],
+                    border_radius=theme.BORDER_RADIUS["medium"],
+                    bgcolor=ft.Colors.with_opacity(0.5, theme.COLORS["background"]),
                 ),
-                ft.Row(
-                    [
-                        ft.Button("转换为Hexo格式", icon=ft.Icons.SWAP_HORIZ, on_click=self._convert_hexo),
-                        ft.Button("打开Hexo输出目录", icon=ft.Icons.FOLDER_SPECIAL, on_click=self._open_hexo_dir),
-                    ],
-                    spacing=10,
-                    wrap=True,
-                ),
-                self.selected_file_info,
-                ft.Divider(height=10),
+                ft.Container(height=8),
                 self.convert_status,
                 ft.Container(
                     content=self.file_content_area,
                     expand=True,
-                    border=ft.Border.all(1, ft.Colors.GREY_300),
-                    border_radius=10,
-                    padding=10,
+                    border_radius=theme.BORDER_RADIUS["large"],
+                    bgcolor=theme.COLORS["surface"],
+                    shadow=theme.SHADOW["light"],
+                    padding=theme.SPACING["lg"],
                 ),
             ],
             expand=True,
@@ -68,7 +69,7 @@ class LocalFilesPage:
         if result:
             fp = result[0].path
             self.selected_file_path = fp
-            self.selected_file_info.value = f"已选择: {fp}"
+            self.selected_file_info.value = fp
             self._display_file_content(fp)
         else:
             self.selected_file_info.value = "未选择文件"
@@ -83,20 +84,20 @@ class LocalFilesPage:
                 with open(file_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 self.file_content_area.controls.append(
-                    ft.Text(f"JSON文件 - 共 {len(data)} 条记录", size=16, weight="bold")
+                    ft.Text(f"JSON 文件 · 共 {len(data)} 条记录", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"])
                 )
                 for i, item in enumerate(data[:20]):
                     preview = json.dumps(item, ensure_ascii=False, indent=2)[:500]
                     self.file_content_area.controls.append(
                         ft.ExpansionTile(
-                            title=ft.Text(f"记录 {i + 1}"),
-                            subtitle=ft.Text(preview[:100] + "..."),
-                            content=ft.Text(preview, size=12),
+                            title=ft.Text(f"记录 {i + 1}", size=14, weight=ft.FontWeight.W_500),
+                            subtitle=ft.Text(preview[:100] + "...", size=12, color=theme.COLORS["text_secondary"]),
+                            controls=[ft.Text(preview, size=12, color=theme.COLORS["text_primary"])],
                         )
                     )
                 if len(data) > 20:
                     self.file_content_area.controls.append(
-                        ft.Text(f"...还有 {len(data) - 20} 条记录", color="grey")
+                        ft.Text(f"...还有 {len(data) - 20} 条记录", color=theme.COLORS["text_tertiary"], size=13)
                     )
 
             elif ext in [".xlsx", ".xls"]:
@@ -107,16 +108,17 @@ class LocalFilesPage:
                 rows = list(ws.iter_rows(max_row=21, values_only=True))
                 headers = rows[0] if rows else []
                 self.file_content_area.controls.append(
-                    ft.Text(f"Excel文件 - 共 {ws.max_row - 1} 行", size=16, weight="bold")
+                    ft.Text(f"Excel 文件 · 共 {ws.max_row - 1} 行数据", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"])
                 )
                 self.file_content_area.controls.append(
                     ft.DataTable(
-                        columns=[ft.DataColumn(ft.Text(str(h))) for h in headers[:6]],
+                        columns=[ft.DataColumn(ft.Text(str(h), size=13)) for h in headers[:6]],
                         rows=[
-                            ft.DataRow(cells=[ft.DataCell(ft.Text(str(v or ""))) for v in row[:6]])
+                            ft.DataRow(cells=[ft.DataCell(ft.Text(str(v or ""), size=13)) for v in row[:6]])
                             for row in rows[1:21]
                         ],
-                        border=ft.Border.all(1, "grey"),
+                        border=ft.Border.all(1, theme.COLORS["divider"]),
+                        border_radius=theme.BORDER_RADIUS["medium"],
                     )
                 )
                 wb.close()
@@ -131,12 +133,12 @@ class LocalFilesPage:
             elif ext == ".html":
                 with open(file_path, "r", encoding="utf-8") as f:
                     content = f.read()
-                self.file_content_area.controls.append(ft.Text(content[:5000], selectable=True))
+                self.file_content_area.controls.append(ft.Text(content[:5000], selectable=True, size=13))
 
             log(f"成功加载文件: {file_path}", "success")
         except Exception as ex:
             log(f"读取文件失败: {ex}", "error")
-            self.file_content_area.controls.append(ft.Text(f"错误: {ex}", color="red"))
+            self.file_content_area.controls.append(ft.Text(f"错误: {ex}", color=theme.COLORS["error"]))
 
     def _open_dir(self, e):
         target = self.save_path if self.save_path and os.path.exists(self.save_path) else os.getcwd()
@@ -194,3 +196,41 @@ class LocalFilesPage:
             log(f"转换失败: {ex}", "error")
 
         self.page.update()
+
+
+def _build_action_group(title: str, actions: list) -> ft.Container:
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                ft.Text(title, size=14, weight=ft.FontWeight.W_600, color=theme.COLORS["text_secondary"]),
+                ft.Row(
+                    controls=[
+                        ft.ElevatedButton(
+                            content=ft.Row(
+                                [
+                                    ft.Icon(action["icon"], size=18),
+                                    ft.Text(action["label"], size=13),
+                                ],
+                                spacing=6,
+                            ),
+                            on_click=action["on_click"],
+                            style=ft.ButtonStyle(
+                                bgcolor={},
+                                shape=ft.RoundedRectangleBorder(radius=theme.BORDER_RADIUS["medium"]),
+                                side=ft.BorderSide(1, theme.COLORS["border"]),
+                                padding=ft.Padding(left=16, right=16, top=10, bottom=10),
+                            ),
+                        )
+                        for action in actions
+                    ],
+                    spacing=8,
+                    wrap=True,
+                ),
+            ],
+            spacing=8,
+        ),
+        padding=theme.SPACING["lg"],
+        border_radius=theme.BORDER_RADIUS["large"],
+        bgcolor=theme.COLORS["surface"],
+        shadow=theme.SHADOW["light"],
+    )
