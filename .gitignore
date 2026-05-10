@@ -23,3 +23,19 @@ hexo_posts/
 example/
 *.manifest
 *.spec
+
+# 本地数据文件
+data/
+downloads/
+output/
+cookies.txt
+auth.json
+*.json
+!requirements.json
+
+# 临时文件
+tmp/
+temp/
+*.tmp
+.DS_Store
+Thumbs.db
