@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
+import time
 from typing import Optional
 
 import httpx
@@ -37,7 +39,10 @@ async def fetch_qrcode(client: httpx.AsyncClient) -> tuple[Optional[str], Option
 async def poll_qr_status(
     client: httpx.AsyncClient, qrsig: str
 ) -> tuple[str, Optional[dict], Optional[str], Optional[dict]]:
-    token = ptqr_token(qrsig)
+    try:
+        token = ptqr_token(qrsig)
+    except Exception:
+        return "unknown", None, None, None
     url = cfg.QRCHECK_URL
     params = {
         "u1": cfg.LOGIN_SUCCESS_URL,
@@ -48,7 +53,7 @@ async def poll_qr_status(
         "g": 1,
         "from_ui": 1,
         "ptlang": 2052,
-        "action": "0-0-" + str(int(__import__("time").time())),
+        "action": "0-0-" + str(int(time.time())),
         "js_ver": 20032614,
         "js_type": 1,
         "login_sig": "",
@@ -57,8 +62,11 @@ async def poll_qr_status(
         "daid": cfg.DAID,
     }
     cookies = {"qrsig": qrsig}
-    resp = await client.get(url, params=params, cookies=cookies)
-    text = resp.text
+    try:
+        resp = await client.get(url, params=params, cookies=cookies)
+        text = resp.text
+    except Exception:
+        return "unknown", None, None, None
 
     if "二维码未失效" in text:
         return "waiting", None, None, None
@@ -103,28 +111,35 @@ async def exchange_cookies(
         "pt_3rd_aid": 0,
     }
     try:
-        resp = await client.get(
-            url, params=params, cookies=resp_cookies, follow_redirects=False
-        )
-        target_cookies = dict(resp.cookies)
-        return target_cookies if target_cookies else None
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as temp_client:
+            response = await temp_client.get(url, params=params, cookies=resp_cookies)
+            all_cookies = dict(response.cookies)
+            all_cookies.update(dict(temp_client.cookies))
+            return all_cookies if all_cookies else None
     except Exception:
         return None
 
 
 async def get_user_info(client: httpx.AsyncClient, cookies: dict) -> Optional[User]:
-    g_tk = bkn(cookies.get("p_skey", ""))
-    uin = re.sub(r"o0*", "", cookies.get("uin", ""))
+    if not cookies:
+        return None
+    p_skey = cookies.get("p_skey", "")
+    g_tk = bkn(p_skey)
+    uin = re.sub(r"^o0*", "", cookies.get("uin", ""))
     if not uin:
         return None
     url = cfg.PORTRAIT_URL
     params = {"g_tk": str(g_tk), "uins": uin}
     try:
         resp = await client.get(url, params=params, cookies=cookies, headers=cfg.DEFAULT_HEADERS)
-        info = resp.content.decode("GBK")
+        try:
+            info = resp.content.decode("GBK")
+        except UnicodeDecodeError:
+            info = resp.content.decode("utf-8", errors="replace")
         info = info.strip().lstrip("portraitCallBack(").rstrip(");")
-        data = __import__("json").loads(info)
-        username = data[uin][6]
+        data = json.loads(info)
+        username = data.get(uin, [None] * 10)
+        username = username[6] if isinstance(username, list) and len(username) > 6 else str(uin)
         return User(uin=uin, username=username)
     except Exception:
         return User(uin=uin, username=uin)

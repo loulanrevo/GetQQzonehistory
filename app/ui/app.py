@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-import asyncio
 import os
+import platform
+import re
+import subprocess
+import traceback
 from typing import Optional
 
 import flet as ft
 import httpx
 
 import app.config as cfg
-from app.api.auth import get_user_info
 from app.api.qzone import fetch_all_board_messages, fetch_all_messages, fetch_friends
 from app.models import QzoneData
 from app.services.data_manager import classify_messages
@@ -18,338 +20,460 @@ from app.ui.pages.local_files import LocalFilesPage
 from app.ui.pages.login import LoginPage
 from app.ui.pages.messages import create_messages_page
 from app.ui.pages.pictures import create_pictures_page
+from app.ui.pages.settings import create_settings_page
 from app.ui.pages.welcome import create_welcome_page
 from app.ui.theme import theme
-from app.utils.file_utils import create_user_dir, save_image
+from app.utils.file_utils import create_user_dir, save_image, save_video
 from app.utils.logger import log, set_ui_refs
 
 
+def _open_path(path: str):
+    """跨平台打开文件/目录路径"""
+    try:
+        if platform.system() == "Windows":
+            os.startfile(path)
+        elif platform.system() == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+    except Exception as e:
+        log(f"打开路径失败: {e}", "error")
+
+
 class QzoneApp:
+    NAV_ITEMS = [
+        {"icon": ft.Icons.CLOUD_DOWNLOAD_ROUNDED, "label": "获取内容", "data": "GetContent"},
+        {"icon": ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, "label": "说说", "data": "User"},
+        {"icon": ft.Icons.FORUM_OUTLINED, "label": "留言", "data": "Leave"},
+        {"icon": ft.Icons.PEOPLE_OUTLINE_ROUNDED, "label": "好友", "data": "Friends"},
+        {"icon": ft.Icons.SHARE_ROUNDED, "label": "转发", "data": "Forward"},
+        {"icon": ft.Icons.MORE_HORIZ_ROUNDED, "label": "其他", "data": "Other"},
+        {"icon": ft.Icons.PHOTO_LIBRARY_OUTLINED, "label": "照片墙", "data": "Pictures"},
+        {"icon": ft.Icons.ARTICLE_OUTLINED, "label": "Hexo转换", "data": "LocalFiles"},
+    ]
+
     def __init__(self, page: ft.Page):
         self.page = page
         self.qzone_data = QzoneData()
         self.client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
         self.login_page: Optional[LoginPage] = None
         self.log_ref = ft.Ref[ft.Text]()
-        self.content_area = ft.Container(
-            expand=True,
-            padding=theme.SPACING["lg"],
-            border_radius=theme.BORDER_RADIUS["xlarge"],
-            col=10,
-            bgcolor=theme.COLORS["background"],
-        )
-        self.tabs: ft.Column = None
+        self.active_tab_data = "GetContent"
+        self.tabs = ft.Column()
+        self.content_area = ft.Container()
+        self.sidebar = ft.Container()
+        self.user_info_section = ft.Container()
 
     def build(self):
         self.page.title = f"Qzone History v{cfg.VERSION}"
         self.page.bgcolor = theme.COLORS["background"]
         self.page.horizontal_alignment = ft.CrossAxisAlignment.START
         self.page.vertical_alignment = ft.MainAxisAlignment.CENTER
-        self.page.padding = ft.Padding(left=20, top=20, right=20, bottom=5)
-        self.page.window.min_height = 700
-        self.page.window.min_width = 1200
-        self.page.theme = ft.Theme(font_family="Microsoft YaHei", color_scheme_seed=theme.COLORS["primary"])
+        self.page.padding = 0
+        self.page.window.min_height = 780
+        self.page.window.min_width = 1280
+        self.page.theme_mode = ft.ThemeMode.LIGHT
+        self.page.theme = theme.flet_theme()
 
         set_ui_refs(self.log_ref, self.page)
 
-        logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.jpg")
-        if not os.path.exists(logo_path):
-            logo_path = ""
+        self._build_sidebar()
+        self._build_content_area()
 
-        user_info = ft.Container(
-            content=ft.Column(
-                controls=[
-                    ft.Container(
-                        content=ft.Image(src=logo_path, width=72, height=72, fit=ft.BoxFit.COVER, border_radius=theme.BORDER_RADIUS["full"]) if logo_path else ft.Icon(ft.Icons.PERSON, size=64, color=theme.COLORS["text_secondary"]),
-                        width=80,
-                        height=80,
-                        border_radius=theme.BORDER_RADIUS["full"],
-                        bgcolor=theme.COLORS["divider"],
-                        alignment=ft.Alignment.CENTER,
-                    ),
-                    ft.Text("未登录", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
-                    ft.Text("QQ空间历史获取工具", size=12, color=theme.COLORS["text_tertiary"]),
-                ],
-                alignment=ft.MainAxisAlignment.CENTER,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=12,
-            ),
-            width=200,
-            padding=theme.SPACING["lg"],
-            bgcolor=theme.COLORS["surface"],
-            border_radius=theme.BORDER_RADIUS["xlarge"],
+        main_layout = ft.Row(
+            controls=[
+                self.sidebar,
+                ft.Container(
+                    content=self.content_area,
+                    expand=True,
+                    padding=ft.Padding(left=12, top=20, right=20, bottom=16),
+                ),
+            ],
+            expand=True,
+            spacing=0,
         )
 
-        nav_items = [
-            {"icon": ft.Icons.DOWNLOAD_ROUNDED, "label": "获取内容", "data": "GetContent"},
-            {"icon": ft.Icons.CHAT_BUBBLE_OUTLINED, "label": "说说列表", "data": "User"},
-            {"icon": ft.Icons.COMMENT_OUTLINED, "label": "留言列表", "data": "Leave"},
-            {"icon": ft.Icons.PEOPLE_OUTLINED, "label": "好友列表", "data": "Friends"},
-            {"icon": ft.Icons.SHARE_OUTLINED, "label": "转发列表", "data": "Forward"},
-            {"icon": ft.Icons.MORE_HORIZ, "label": "其他列表", "data": "Other"},
-            {"icon": ft.Icons.PHOTO_LIBRARY_OUTLINED, "label": "照片墙", "data": "Pictures"},
-            {"icon": ft.Icons.FOLDER_OUTLINED, "label": "本地文件", "data": "LocalFiles"},
-        ]
+        log_text = ft.Text(ref=self.log_ref, size=11, color=theme.COLORS["text_muted"])
+        bottom_bar = ft.Container(
+            content=log_text,
+            padding=ft.Padding(left=32, right=32, top=8, bottom=8),
+            bgcolor=theme.COLORS["background"],
+            border=ft.Border(
+                top=ft.BorderSide(1, theme.COLORS["border_strong"]),
+                left=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+                right=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+                bottom=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+            ),
+        )
 
-        self.tabs = ft.Column(
-            controls=[
-                ft.ElevatedButton(
+        self.page.add(
+            ft.Column(
+                controls=[main_layout, bottom_bar],
+                expand=True,
+                spacing=0,
+            )
+        )
+        log("应用启动完成", "success")
+
+    def _build_sidebar(self):
+        self.user_info_section = self._build_user_info()
+
+        nav_controls = []
+        for item in self.NAV_ITEMS:
+            nav_controls.append(
+                ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icon(item["icon"], size=20),
-                            ft.Text(item["label"], size=14),
+                            ft.Icon(item["icon"], size=17),
+                            ft.Text(item["label"], size=13),
                         ],
                         spacing=10,
                     ),
                     on_click=self._on_tab_click,
                     data=item["data"],
-                    width=self.page.width,
-                    **(theme.get_sidebar_item_style(item["data"] == "GetContent")),
+                    width=200,
+                    **theme.sidebar_item(item["data"] == self.active_tab_data),
                 )
-                for item in nav_items
-            ]
-            + [
-                ft.Divider(height=1, color=theme.COLORS["divider"]),
-                ft.ElevatedButton(
+            )
+
+        self.tabs = ft.Column(
+            controls=nav_controls,
+            alignment=ft.MainAxisAlignment.START,
+            spacing=2,
+        )
+
+        bottom_controls = ft.Column(
+            controls=[
+                theme.divider(),
+                ft.Container(height=8),
+                ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icon(ft.Icons.LOGOUT, size=20, color=theme.COLORS["error"]),
-                            ft.Text("退出登录", size=14, color=theme.COLORS["error"]),
+                            ft.Icons.SETTINGS_ROUNDED,
+                            ft.Text("设置", size=13),
+                        ],
+                        spacing=10,
+                    ),
+                    on_click=self._on_tab_click,
+                    data="Settings",
+                    width=200,
+                    **theme.sidebar_item(False),
+                ),
+                ft.Button(
+                    content=ft.Row(
+                        [
+                            ft.Icons.LOGOUT_ROUNDED,
+                            ft.Text("退出登录", size=13, color=theme.COLORS["error"]),
                         ],
                         spacing=10,
                     ),
                     on_click=self._on_tab_click,
                     data="Logout",
-                    width=self.page.width,
-                    style=ft.ButtonStyle(
-                        bgcolor={},
-                        shape=ft.RoundedRectangleBorder(radius=theme.BORDER_RADIUS["medium"]),
-                        padding=ft.Padding(left=16, right=16, top=12, bottom=12),
-                    ),
+                    width=200,
+                    **theme.button_danger(),
                 ),
             ],
-            alignment="start",
-            spacing=4,
+            spacing=2,
         )
 
-        left_panel = ft.Container(
+        self.sidebar = ft.Container(
             content=ft.Column(
-                controls=[user_info, self.tabs],
-                spacing=theme.SPACING["lg"],
+                controls=[
+                    self.user_info_section,
+                    ft.Container(height=16),
+                    theme.divider(),
+                    ft.Container(height=10),
+                    ft.Container(
+                        content=self.tabs,
+                        expand=True,
+                    ),
+                    bottom_controls,
+                ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                scroll=ft.ScrollMode.HIDDEN,
+                spacing=0,
             ),
-            alignment=ft.Alignment.TOP_CENTER,
-            col=2,
-            padding=theme.SPACING["md"],
+            width=236,
+            bgcolor=theme.COLORS["background"],
+            border=ft.Border(
+                top=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+                left=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+                right=ft.BorderSide(1, theme.COLORS["border_strong"]),
+                bottom=ft.BorderSide(0, ft.Colors.TRANSPARENT),
+            ),
+            padding=ft.Padding(top=16, bottom=16, left=14, right=14),
         )
 
-        self.content_area.content = create_welcome_page()
+    def _build_user_info(self) -> ft.Container:
+        logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.jpg")
+        if not os.path.exists(logo_path):
+            logo_path = ""
 
-        main_layout = ft.ResponsiveRow(
-            controls=[left_panel, self.content_area],
+        if logo_path:
+            avatar = ft.Container(
+                content=ft.Image(
+                        src=logo_path,
+                        width=40,
+                        height=40,
+                        fit=ft.BoxFit.COVER,
+                        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    ),
+                    width=42,
+                    height=42,
+                    border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                bgcolor=theme.COLORS["surface"],
+                alignment=ft.Alignment.CENTER,
+                border=ft.Border.all(1, theme.COLORS["border_strong"]),
+            )
+        else:
+            avatar = ft.Container(
+                content=ft.Icon(
+                    ft.Icons.PERSON_OUTLINE_ROUNDED,
+                    size=22,
+                    color=theme.COLORS["text_muted"],
+                ),
+                width=42,
+                height=42,
+                border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                bgcolor=theme.COLORS["hover"],
+                alignment=ft.Alignment.CENTER,
+                border=ft.Border.all(1, theme.COLORS["border_strong"]),
+            )
+
+        return ft.Container(
+            content=ft.Row(
+                controls=[
+                    avatar,
+                    ft.Column(
+                        controls=[
+                            ft.Text(
+                                "未登录",
+                                size=14,
+                                weight=ft.FontWeight.W_600,
+                                color=theme.COLORS["text_primary"],
+                            ),
+                            ft.Text(
+                                "QQ空间历史获取",
+                                size=11,
+                                color=theme.COLORS["text_muted"],
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        spacing=2,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding(top=4, bottom=4, left=4, right=4),
+        )
+
+    def _build_content_area(self):
+        self.content_area = ft.Container(
+            content=create_welcome_page(),
             expand=True,
-            alignment="start",
-            spacing=0,
+            bgcolor=theme.COLORS["background"],
+            padding=ft.Padding(left=32, top=28, right=32, bottom=28),
         )
 
-        log_text = ft.Text(ref=self.log_ref, size=11, color=theme.COLORS["text_tertiary"])
-        self.page.add(main_layout)
-        self.page.add(log_text)
-        log("应用启动完成", "success")
+    async def _async_show_login(self):
+        self.page.update()
+        self._show_login()
+
+    def _toggle_theme(self, e=None):
+        pass
+
+    def _rebuild(self, new_mode: str | None = None):
+        self.page.controls.clear()
+        self.page.theme_mode = ft.ThemeMode.LIGHT
+        self.page.bgcolor = theme.COLORS["background"]
+        self.page.theme = theme.flet_theme()
+        self.build()
+        self.page.update()
 
     def _update_user_info(self):
         user = self.qzone_data.now_login_user
-        if user and self.tabs:
-            left_col = self.tabs.parent
-            if left_col and left_col.controls:
-                user_container = left_col.controls[0]
-                if hasattr(user_container, "content") and hasattr(user_container.content, "controls"):
-                    controls = user_container.content.controls
-                    if len(controls) >= 2:
-                        if isinstance(controls[0], ft.Container) and isinstance(controls[0].content, ft.Image):
-                            controls[0].content.src = user.avatar_url
-                        elif isinstance(controls[0].content, ft.Icon):
-                            controls[0] = ft.Container(
-                                content=ft.Image(src=user.avatar_url, width=72, height=72, fit=ft.BoxFit.COVER, border_radius=theme.BORDER_RADIUS["full"]),
-                                width=80,
-                                height=80,
-                                border_radius=theme.BORDER_RADIUS["full"],
-                                bgcolor=theme.COLORS["divider"],
-                                alignment=ft.Alignment.CENTER,
-                            )
-                        controls[1].value = user.username
-
-    def _unlock_tabs(self):
-        if self.tabs:
-            for tab in self.tabs.controls:
-                if not isinstance(tab, ft.Divider) and hasattr(tab, "disabled"):
-                    tab.disabled = False
+        if user and self.user_info_section:
+            row = self.user_info_section.content
+            if isinstance(row, ft.Row):
+                avatar_container = row.controls[0]
+                info_col = row.controls[1]
+                if isinstance(avatar_container, ft.Container):
+                    avatar_container.content = ft.Image(
+                        src=user.avatar_url,
+                        width=40,
+                        height=40,
+                        fit=ft.BoxFit.COVER,
+                        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    )
+                if isinstance(info_col, ft.Column) and len(info_col.controls) >= 2:
+                    info_col.controls[0] = ft.Text(
+                        user.username,
+                        size=14,
+                        weight=ft.FontWeight.W_600,
+                        color=theme.COLORS["text_primary"],
+                    )
+                    info_col.controls[1] = ft.Text(
+                        f"QQ: {user.uin}",
+                        size=11,
+                        color=theme.COLORS["text_muted"],
+                    )
+                self.user_info_section.update()
 
     def _on_tab_click(self, e):
-        tab_data = e.control.data
-
-        if tab_data == "Logout":
+        data = e.control.data
+        if data == "Logout":
             self._logout()
             return
-
-        if tab_data == "LocalFiles":
-            lf = LocalFilesPage(self.page, self.qzone_data.save_path or "")
-            self.content_area.content = lf.build()
-            self.page.update()
+        if data == "Settings":
+            self._show_settings()
             return
 
-        if not self.page.session.store.contains_key("user_cookies"):
-            log("请先登录", "error")
-            self._show_login_page()
+        self.active_tab_data = data
+        self._update_nav_active_state()
+
+        if data == "GetContent":
+            self._show_login()
             return
 
-        if tab_data == "GetContent":
-            if self.qzone_data.messages:
-                self._show_dashboard()
-            else:
-                self._show_login_page()
-        elif tab_data == "User":
-            if not self.qzone_data.user_says:
-                log("暂无说说数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_messages_page(
-                self.qzone_data, self.qzone_data.user_says, "说说列表",
-                on_save_image=self._on_save_image,
+        if not self.qzone_data.now_login_user:
+            log("请先登录后再查看此页面", "warning")
+            self.content_area.content = theme.empty_state(
+                ft.Icons.LOGIN_ROUNDED,
+                "请先登录",
+                "点击左侧「获取内容」进行登录",
             )
-        elif tab_data == "Leave":
-            if not self.qzone_data.leaves:
-                log("暂无留言数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_messages_page(
-                self.qzone_data, self.qzone_data.leaves, "留言列表",
-                on_save_image=self._on_save_image,
-            )
-        elif tab_data == "Friends":
-            if not self.qzone_data.friends:
-                log("暂无好友数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_friends_page(
-                self.qzone_data, on_save_image=self._on_save_image,
-            )
-        elif tab_data == "Forward":
-            if not self.qzone_data.forward:
-                log("暂无转发数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_messages_page(
-                self.qzone_data, self.qzone_data.forward, "转发列表",
-                on_save_image=self._on_save_image,
-            )
-        elif tab_data == "Other":
-            if not self.qzone_data.other:
-                log("暂无其他数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_messages_page(
-                self.qzone_data, self.qzone_data.other, "其他列表",
-                on_save_image=self._on_save_image,
-            )
-        elif tab_data == "Pictures":
-            if not self.qzone_data.messages:
-                log("暂无图片数据，请先获取内容", "error")
-                return
-            self.content_area.content = create_pictures_page(
-                self.page, self.qzone_data, on_save_image=self._on_save_image,
-            )
+            self.content_area.update()
+            return
 
-        self.page.update()
+        if data == "User":
+            self._show_messages("说说列表", self.qzone_data.user_says)
+        elif data == "Leave":
+            self._show_messages("留言列表", self.qzone_data.leaves)
+        elif data == "Friends":
+            self._show_friends()
+        elif data == "Forward":
+            self._show_messages("转发列表", self.qzone_data.forwards)
+        elif data == "Other":
+            self._show_messages("其他列表", self.qzone_data.others)
+        elif data == "Pictures":
+            self._show_pictures()
+        elif data == "LocalFiles":
+            self._show_local_files()
 
-    def _show_login_page(self):
+    def _update_nav_active_state(self):
+        for i, item in enumerate(self.NAV_ITEMS):
+            btn = self.tabs.controls[i]
+            if isinstance(btn, ft.Button):
+                btn.style = theme.sidebar_item(item["data"] == self.active_tab_data)["style"]
+        self.tabs.update()
+
+    def _show_login(self):
         self.login_page = LoginPage(
-            self.page, self.client, self.qzone_data, self._on_login_success
+            self.page, self.client, self.qzone_data, on_login_success=self._on_login_success
         )
         self.content_area.content = self.login_page.build()
-        self.page.update()
+        self.content_area.update()
         self.page.run_task(self.login_page.load_qr)
 
-    def _show_dashboard(self):
-        self.content_area.content = create_dashboard(
-            self.qzone_data, on_open_dir=self._open_save_dir
-        )
-        self.page.update()
-
-    async def _on_login_success(self, cookies: dict):
-        user = self.qzone_data.now_login_user
-        if not user:
-            return
-
-        self._update_user_info()
-
-        save_path = create_user_dir(user.uin)
-        if save_path:
-            self.qzone_data.save_path = save_path
-            from app.utils.logger import setup_logger
-            setup_logger(save_path)
-
-        self.login_page.show_progress("正在获取QQ空间数据...")
-
-        async def progress_callback(total: int, pos: int, page_count: int):
-            self.login_page.update_progress(
-                min(pos / max(pos + cfg.PAGE_SIZE * 5, 1), 0.95),
-                f"正在获取数据... 已获取 {total} 条记录",
-            )
-
+    async def _on_login_success(self, cookies):
         try:
-            messages = await fetch_all_messages(
-                self.client, cookies, user.uin, progress_callback
-            )
-            self.qzone_data.messages = messages
+            log("正在获取数据...", "info")
+            if self.login_page:
+                self.login_page.show_progress("正在获取说说数据...")
 
-            board_messages = await fetch_all_board_messages(
-                self.client, cookies,
-            )
-            self.qzone_data.messages.extend(board_messages)
+            login_uin = re.sub(r"^o0*", "", cookies.get("uin", ""))
+            user_says = await fetch_all_messages(self.client, cookies, login_uin)
+            if self.login_page:
+                self.login_page.update_progress(0.3, "正在获取留言数据...")
+
+            leaves = await fetch_all_board_messages(self.client, cookies)
+            if self.login_page:
+                self.login_page.update_progress(0.5, "正在获取好友数据...")
 
             friends = await fetch_friends(self.client, cookies)
-            if friends:
-                self.qzone_data.friends = friends
+            if self.login_page:
+                self.login_page.update_progress(0.7, "正在处理数据...")
+
+            self.qzone_data.messages = user_says + leaves
+            self.qzone_data.friends = friends
+
+            if self.qzone_data.now_login_user:
+                self.qzone_data.save_path = create_user_dir(self.qzone_data.now_login_user.uin)
+            self._update_user_info()
 
             classify_messages(self.qzone_data)
+            if self.login_page:
+                self.login_page.update_progress(0.9, "正在生成仪表盘...")
 
-            if self.qzone_data.save_path:
-                self._auto_export()
+            self.content_area.content = create_dashboard(self.qzone_data, on_open_dir=self._open_user_dir)
+            self.content_area.update()
+            log("数据获取完成", "success")
+        except Exception as ex:
+            log(f"获取数据失败: {ex}", "error")
+            log(f"错误详情:\n{traceback.format_exc()}", "error")
 
-            self._unlock_tabs()
-            self._show_dashboard()
-            log(f"获取完成！共 {len(self.qzone_data.messages)} 条记录", "success")
-        except Exception as e:
-            log(f"获取数据时发生错误: {e}", "error")
+    def _show_messages(self, title: str, messages: list):
+        self.content_area.content = create_messages_page(
+            self.qzone_data,
+            messages,
+            title,
+            on_save_image=self._save_image,
+            on_save_video=self._save_video,
+            http_client=self.client,
+        )
+        self.content_area.update()
+
+    def _show_friends(self):
+        self.content_area.content = create_friends_page(
+            self.qzone_data.friends,
+            qzone_data=self.qzone_data,
+            on_save_image=self._save_image,
+        )
+        self.content_area.update()
+
+    def _show_pictures(self):
+        self.content_area.content = create_pictures_page(
+            self.page,
+            self.qzone_data,
+            on_save_image=self._save_image,
+        )
+        self.content_area.update()
+
+    def _show_local_files(self):
+        page = LocalFilesPage(self.page, self.qzone_data, self.client, on_refresh=self._show_local_files)
+        self.content_area.content = page.build()
+        self.content_area.update()
+
+    def _show_settings(self):
+        self.content_area.content = create_settings_page(self.page, self._toggle_theme)
+        self.content_area.update()
 
     def _logout(self):
-        self.page.session.store.clear()
-        self.qzone_data.reset()
-        self._update_user_info()
-        for tab in self.tabs.controls:
-            if isinstance(tab, ft.ElevatedButton) and hasattr(tab, "data") and tab.data not in ("GetContent", "Logout", "LocalFiles"):
-                tab.disabled = True
-        self.content_area.content = create_welcome_page()
-        self.page.update()
-        log("已退出登录")
+        self.qzone_data = QzoneData()
+        self.active_tab_data = "GetContent"
+        self._rebuild()
+        log("已退出登录", "info")
 
-    def _on_save_image(self, url: str, file_name: str):
-        if self.qzone_data.save_path:
-            self.page.run_task(save_image, self.client, url, file_name, self.qzone_data.save_path)
+    def _open_user_dir(self, e):
+        if self.qzone_data.save_path and os.path.exists(self.qzone_data.save_path):
+            _open_path(self.qzone_data.save_path)
 
-    def _auto_export(self):
-        from app.services.exporter import ExportService
-        data = self.qzone_data
-        if data.user_says:
-            ExportService.export_html(data, data.user_says, "说说列表")
-            ExportService.export_markdown(data, data.user_says, "说说列表")
-        if data.leaves:
-            ExportService.export_html(data, data.leaves, "留言列表")
-            ExportService.export_markdown(data, data.leaves, "留言列表")
-        if data.forward:
-            ExportService.export_markdown(data, data.forward, "转发列表")
-        if data.friends:
-            ExportService.export_json(data, data.friends, "好友列表")
-        log("已自动导出HTML和Markdown到下载目录", "success")
+    def _save_image(self, url: str, time_str: str):
+        if not self.qzone_data.save_path:
+            log("未设置保存路径", "error")
+            return
+        try:
+            self.page.run_task(save_image, self.client, url, time_str, self.qzone_data.save_path)
+            log(f"图片保存中...", "info")
+        except Exception as ex:
+            log(f"保存图片失败: {ex}", "error")
 
-    def _open_save_dir(self, e=None):
-        target = self.qzone_data.save_path or os.getcwd()
-        if os.path.exists(target):
-            os.startfile(target)
+    def _save_video(self, url: str, filename: str):
+        if not self.qzone_data.save_path:
+            log("未设置保存路径", "error")
+            return
+        try:
+            self.page.run_task(save_video, self.client, url, filename, self.qzone_data.save_path)
+            log(f"视频保存中...", "info")
+        except Exception as ex:
+            log(f"保存视频失败: {ex}", "error")

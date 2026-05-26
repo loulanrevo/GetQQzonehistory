@@ -9,39 +9,27 @@ from app.ui.theme import theme
 def create_welcome_page() -> ft.Column:
     return ft.Column(
         controls=[
+            ft.Container(height=40),
             ft.Container(
                 content=ft.Column(
                     controls=[
-                        ft.Icon(ft.Icons.CLOUD_DOWNLOAD_OUTLINED, size=64, color=theme.COLORS["primary"]),
-                        ft.Text("QQ空间历史内容获取工具", size=28, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
-                        ft.Text("轻松获取、管理和导出你的QQ空间历史记录", size=16, color=theme.COLORS["text_secondary"]),
-                        ft.Divider(height=32, color=theme.COLORS["divider"]),
-                        _build_section_card("使用步骤", [
-                            ("1", "点击左侧「获取内容」按钮开始"),
-                            ("2", "使用手机QQ扫描二维码登录"),
-                            ("3", "等待系统自动获取历史数据"),
-                            ("4", "查看各类列表和统计信息"),
-                        ]),
-                        ft.Container(height=24),
-                        _build_section_card("功能特点", [
-                            (None, "支持导出为 JSON、Excel、Markdown、HTML 格式"),
-                            (None, "查看说说、留言、好友互动等详细记录"),
-                            (None, "统计空间交互数据和好友排行榜"),
-                            (None, "浏览照片墙并支持图片保存功能"),
-                            (None, "JSON API 直接获取数据，速度更快"),
-                        ], show_numbers=False),
+                        _build_header(),
+                        ft.Container(height=28),
+                        _build_steps_section(),
+                        ft.Container(height=16),
+                        _build_features_section(),
                         ft.Container(height=32),
-                        ft.Text(f"Version {cfg.VERSION}", size=13, color=theme.COLORS["text_tertiary"], weight=ft.FontWeight.W_500),
+                        _build_footer(),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=12,
+                    spacing=0,
                 ),
-                padding=ft.Padding(left=48, right=48, top=40, bottom=40),
-                alignment=ft.Alignment.CENTER,
-                border_radius=theme.BORDER_RADIUS["xlarge"],
+                padding=ft.Padding(left=44, right=44, top=36, bottom=36),
+                width=500,
                 bgcolor=theme.COLORS["surface"],
-                shadow=theme.SHADOW["medium"],
+                border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                border=ft.Border.all(1, theme.COLORS["border_strong"]),
             ),
         ],
         alignment=ft.MainAxisAlignment.CENTER,
@@ -50,40 +38,154 @@ def create_welcome_page() -> ft.Column:
     )
 
 
-def _build_section_card(title: str, items: list, show_numbers: bool = True) -> ft.Container:
-    controls: list[ft.Control] = [ft.Text(title, size=18, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"])]
+def _build_header() -> ft.Column:
+    return ft.Column(
+        controls=[
+            ft.Container(
+                content=ft.Icon(
+                    ft.Icons.CLOUD_DOWNLOAD_ROUNDED,
+                    size=32,
+                    color=theme.COLORS["text"],
+                ),
+                width=64,
+                height=64,
+                border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                bgcolor=theme.COLORS["hover"],
+                alignment=ft.Alignment.CENTER,
+            ),
+            ft.Container(height=20),
+            ft.Text(
+                "QQ空间历史内容获取工具",
+                size=24,
+                weight=ft.FontWeight.W_700,
+                color=theme.COLORS["text_primary"],
+            ),
+            ft.Container(height=6),
+            ft.Text(
+                "轻松获取、管理和导出你的QQ空间历史记录",
+                size=14,
+                color=theme.COLORS["text_secondary"],
+            ),
+        ],
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=0,
+    )
+
+
+def _build_steps_section() -> ft.Container:
+    items = [
+        ("1", "点击左侧「获取内容」按钮开始"),
+        ("2", "使用手机QQ扫描二维码登录"),
+        ("3", "等待系统自动获取历史数据"),
+        ("4", "查看各类列表和统计信息"),
+    ]
+
+    controls = [
+        ft.Text(
+            "使用步骤",
+            size=13,
+            weight=ft.FontWeight.W_600,
+            color=theme.COLORS["text_primary"],
+        ),
+        ft.Container(height=12),
+    ]
 
     for num, text in items:
-        if show_numbers:
-            row = ft.Row(
+        controls.append(
+            ft.Row(
                 controls=[
                     ft.Container(
-                        content=ft.Text(num, size=14, weight=ft.FontWeight.W_600, color=theme.COLORS["primary"]),
-                        width=28,
-                        height=28,
-                        border_radius=theme.BORDER_RADIUS["full"],
-                        bgcolor=ft.Colors.with_opacity(0.1, theme.COLORS["primary"]),
+                        content=ft.Text(
+                            num,
+                            size=11,
+                            weight=ft.FontWeight.W_700,
+                            color="#FFFFFF",
+                        ),
+                        width=24,
+                        height=24,
+                        border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                        bgcolor=theme.COLORS["text"],
                         alignment=ft.Alignment.CENTER,
                     ),
-                    ft.Text(text, size=15, color=theme.COLORS["text_primary"]),
-                ],
-                spacing=12,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        else:
-            row = ft.Row(
-                controls=[
-                    ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINED, size=20, color=theme.COLORS["success"]),
-                    ft.Text(text, size=15, color=theme.COLORS["text_primary"]),
+                    ft.Text(
+                        text,
+                        size=13,
+                        color=theme.COLORS["text_secondary"],
+                    ),
                 ],
                 spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
-        controls.append(row)
+        )
 
     return ft.Container(
-        content=ft.Column(controls=controls, spacing=14),
-        padding=theme.SPACING["lg"],
-        border_radius=theme.BORDER_RADIUS["large"],
-        bgcolor=ft.Colors.with_opacity(0.5, theme.COLORS["background"]),
+        content=ft.Column(controls=controls, spacing=10),
+        padding=ft.Padding(left=20, right=20, top=18, bottom=18),
+        border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+        bgcolor=theme.COLORS["background"],
+        border=ft.Border.all(1, theme.COLORS["border_strong"]),
+    )
+
+
+def _build_features_section() -> ft.Container:
+    items = [
+        "支持导出为 JSON、Excel、Markdown、HTML 格式",
+        "查看说说、留言、好友互动等详细记录",
+        "统计空间交互数据和好友排行榜",
+        "浏览照片墙并支持图片保存功能",
+        "JSON API 直接获取数据，速度更快",
+    ]
+
+    controls = [
+        ft.Text(
+            "功能特点",
+            size=13,
+            weight=ft.FontWeight.W_600,
+            color=theme.COLORS["text_primary"],
+        ),
+        ft.Container(height=12),
+    ]
+
+    for text in items:
+        controls.append(
+            ft.Row(
+                controls=[
+                    ft.Container(
+                        width=5,
+                        height=5,
+                        border_radius=3,
+                        bgcolor=theme.COLORS["teal"],
+                    ),
+                    ft.Text(
+                        text,
+                        size=13,
+                        color=theme.COLORS["text_secondary"],
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
+
+    return ft.Container(
+        content=ft.Column(controls=controls, spacing=10),
+        padding=ft.Padding(left=20, right=20, top=18, bottom=18),
+        border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+        bgcolor=theme.COLORS["background"],
+        border=ft.Border.all(1, theme.COLORS["border_strong"]),
+    )
+
+
+def _build_footer() -> ft.Container:
+    return ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=13, color=theme.COLORS["text_muted"]),
+                ft.Text(f"Version {cfg.VERSION}", size=11, color=theme.COLORS["text_muted"]),
+            ],
+            spacing=6,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+        ),
+        alignment=ft.Alignment.CENTER,
     )

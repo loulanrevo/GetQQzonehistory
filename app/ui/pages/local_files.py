@@ -1,236 +1,441 @@
 from __future__ import annotations
 
-import json
 import os
-import re
+import platform
+import subprocess
+import traceback
 from datetime import datetime
 
 import flet as ft
 
+from app.models import Message, QzoneData
+from app.services.exporter import ExportService
 from app.ui.theme import theme
 from app.utils.logger import log
 
 
-class LocalFilesPage:
-    def __init__(self, page: ft.Page, save_path: str = ""):
-        self.page = page
-        self.save_path = save_path
-        self.selected_file_path = None
-        self.file_picker = ft.FilePicker()
-        self.page.services.append(self.file_picker)
+def _open_path(path: str):
+    """跨平台打开文件/目录路径"""
+    try:
+        if platform.system() == "Windows":
+            os.startfile(path)
+        elif platform.system() == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+    except Exception as e:
+        log(f"打开路径失败: {e}", "error")
 
-        self.selected_file_info = ft.Text("未选择文件", size=14, color=theme.COLORS["text_secondary"])
-        self.file_content_area = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True)
-        self.convert_status = ft.Text("", size=14, color=theme.COLORS["success"])
+
+class LocalFilesPage:
+    def __init__(self, page: ft.Page, qzone_data: QzoneData, http_client=None, on_refresh=None):
+        self.page = page
+        self.qzone_data = qzone_data
+        self.http_client = http_client
+        self.on_refresh = on_refresh
+        self.save_path = qzone_data.save_path or ""
+        self.selected_indices: set[int] = set()
+        self.select_all_checked = False
+        self.hexo_download_assets = False
+        self._message_list_controls: list = []
+        self._status_text: ft.Text | None = None
+        self._progress_bar: ft.ProgressBar | None = None
 
     def build(self) -> ft.Column:
+        self._status_text = ft.Text(value="", size=12, color=theme.COLORS["blue"])
+        self._progress_bar = ft.ProgressBar(visible=False, width=400, color=theme.COLORS["blue"])
+
+        controls: list[ft.Control] = [
+            ft.Text(value="导出与Hexo转换", size=22, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
+            ft.Container(height=4),
+            ft.Text(value="选择说说转换为Hexo博客格式，或管理已导出的文件", size=13, color=theme.COLORS["text_secondary"]),
+            ft.Container(height=12),
+            ft.Container(
+                content=self._status_text,
+                visible=False,
+                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
+                border_radius=ft.border_radius.all(theme.RADIUS["md"]),
+                bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["blue"]),
+            ),
+            self._progress_bar,
+            ft.Container(height=8),
+        ]
+
+        if self.qzone_data.user_says:
+            controls.append(self._build_hexo_section())
+            controls.append(ft.Container(height=12))
+
+        controls.append(self._build_files_section())
+
         return ft.Column(
-            [
-                ft.Text("本地文件管理", size=22, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
-                ft.Container(height=8),
-                _build_action_group("文件操作", [
-                    {"icon": ft.Icons.FOLDER_OPEN, "label": "选择文件", "on_click": self._pick_file},
-                    {"icon": ft.Icons.OPEN_IN_NEW, "label": "系统打开", "on_click": self._open_external},
-                    {"icon": ft.Icons.FOLDER, "label": "下载目录", "on_click": self._open_dir},
-                ]),
-                ft.Container(height=12),
-                _build_action_group("格式转换", [
-                    {"icon": ft.Icons.SWAP_HORIZ, "label": "转Hexo格式", "on_click": self._convert_hexo},
-                    {"icon": ft.Icons.FOLDER_SPECIAL, "label": "Hexo目录", "on_click": self._open_hexo_dir},
-                ]),
-                ft.Container(height=16),
-                ft.Container(
-                    content=self.selected_file_info,
-                    padding=theme.SPACING["md"],
-                    border_radius=theme.BORDER_RADIUS["medium"],
-                    bgcolor=ft.Colors.with_opacity(0.5, theme.COLORS["background"]),
-                ),
-                ft.Container(height=8),
-                self.convert_status,
-                ft.Container(
-                    content=self.file_content_area,
-                    expand=True,
-                    border_radius=theme.BORDER_RADIUS["large"],
-                    bgcolor=theme.COLORS["surface"],
-                    shadow=theme.SHADOW["light"],
-                    padding=theme.SPACING["lg"],
-                ),
-            ],
+            controls=controls,
             expand=True,
             scroll=ft.ScrollMode.AUTO,
         )
 
-    async def _pick_file(self, e):
-        result = await self.file_picker.pick_files(
-            dialog_title="选择文件",
-            allowed_extensions=["json", "xlsx", "xls", "md", "html"],
-            allow_multiple=False,
-        )
-        if result:
-            fp = result[0].path
-            self.selected_file_path = fp
-            self.selected_file_info.value = fp
-            self._display_file_content(fp)
-        else:
-            self.selected_file_info.value = "未选择文件"
-        self.page.update()
+    def _build_hexo_section(self) -> ft.Container:
+        messages = self.qzone_data.user_says
+        self._message_list_controls = []
 
-    def _display_file_content(self, file_path: str):
-        self.file_content_area.controls.clear()
-        try:
-            ext = os.path.splitext(file_path)[1].lower()
+        for idx, msg in enumerate(messages):
+            try:
+                time_str = msg.time.strftime("%Y-%m-%d %H:%M") if isinstance(msg.time, datetime) else str(msg.time or "")
+            except Exception:
+                time_str = ""
+            content_preview = (msg.content or "")[:80].replace("\n", " ")
+            if len(msg.content or "") > 80:
+                content_preview += "..."
+            img_count = len(msg.images) if msg.images else 0
+            comment_count = len(msg.comments) if msg.comments else 0
+            detail_parts = [time_str] if time_str else []
+            if img_count:
+                detail_parts.append(f"{img_count}图")
+            if comment_count:
+                detail_parts.append(f"{comment_count}评")
+            detail_str = " · ".join(detail_parts) if detail_parts else ""
 
-            if ext == ".json":
-                with open(file_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                self.file_content_area.controls.append(
-                    ft.Text(f"JSON 文件 · 共 {len(data)} 条记录", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"])
-                )
-                for i, item in enumerate(data[:20]):
-                    preview = json.dumps(item, ensure_ascii=False, indent=2)[:500]
-                    self.file_content_area.controls.append(
-                        ft.ExpansionTile(
-                            title=ft.Text(f"记录 {i + 1}", size=14, weight=ft.FontWeight.W_500),
-                            subtitle=ft.Text(preview[:100] + "...", size=12, color=theme.COLORS["text_secondary"]),
-                            controls=[ft.Text(preview, size=12, color=theme.COLORS["text_primary"])],
-                        )
-                    )
-                if len(data) > 20:
-                    self.file_content_area.controls.append(
-                        ft.Text(f"...还有 {len(data) - 20} 条记录", color=theme.COLORS["text_tertiary"], size=13)
-                    )
+            is_selected = idx in self.selected_indices
 
-            elif ext in [".xlsx", ".xls"]:
-                from openpyxl import load_workbook
+            checkbox = ft.Checkbox(
+                value=is_selected,
+                on_change=lambda e, i=idx: self._toggle_select(i, e),
+                fill_color=theme.COLORS["blue"],
+                check_color=theme.COLORS["surface"],
+                tristate=False,
+                disabled=False,
+            )
 
-                wb = load_workbook(file_path, read_only=True)
-                ws = wb.active
-                rows = list(ws.iter_rows(max_row=21, values_only=True))
-                headers = rows[0] if rows else []
-                self.file_content_area.controls.append(
-                    ft.Text(f"Excel 文件 · 共 {ws.max_row - 1} 行数据", size=16, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"])
-                )
-                self.file_content_area.controls.append(
-                    ft.DataTable(
-                        columns=[ft.DataColumn(ft.Text(str(h), size=13)) for h in headers[:6]],
-                        rows=[
-                            ft.DataRow(cells=[ft.DataCell(ft.Text(str(v or ""), size=13)) for v in row[:6]])
-                            for row in rows[1:21]
+            content_row = ft.Row(
+                controls=[  # type: ignore[arg-type]
+                    checkbox,
+                    ft.Column(
+                        controls=[  # type: ignore[arg-type]
+                            ft.Text(value=content_preview, size=13, color=theme.COLORS["text_primary"], weight=ft.FontWeight.W_400, expand=True, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                            ft.Text(value=detail_str, size=11, color=theme.COLORS["text_muted"]),
                         ],
-                        border=ft.Border.all(1, theme.COLORS["divider"]),
-                        border_radius=theme.BORDER_RADIUS["medium"],
-                    )
-                )
-                wb.close()
+                        spacing=2,
+                        expand=True,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
 
-            elif ext == ".md":
-                with open(file_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                self.file_content_area.controls.append(
-                    ft.Markdown(value=content, selectable=True, expand=True)
-                )
+            card_bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["blue"]) if is_selected else theme.COLORS["background"]
+            border_color = theme.COLORS["blue"] if is_selected else theme.COLORS["border_strong"]
 
-            elif ext == ".html":
-                with open(file_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                self.file_content_area.controls.append(ft.Text(content[:5000], selectable=True, size=13))
+            card = ft.Container(
+                content=content_row,
+                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
+                border_radius=ft.border_radius.all(theme.RADIUS["md"]),
+                bgcolor=card_bgcolor,
+                border=ft.Border.all(1, border_color),
+                animate=ft.Animation(duration=200, curve=ft.AnimationCurve.EASE_OUT),
+                on_click=lambda e, i=idx: self._on_card_tap(i),
+            )
+            self._message_list_controls.append((idx, checkbox, card))
 
-            log(f"成功加载文件: {file_path}", "success")
-        except Exception as ex:
-            log(f"读取文件失败: {ex}", "error")
-            self.file_content_area.controls.append(ft.Text(f"错误: {ex}", color=theme.COLORS["error"]))
+        self._select_all_cb = ft.Checkbox(
+            label="全选",
+            value=False,
+            on_change=self._toggle_select_all,
+            fill_color=theme.COLORS["blue"],
+            check_color=theme.COLORS["surface"],
+            label_style=ft.TextStyle(size=13, color=theme.COLORS["text_primary"]),
+            disabled=False,
+        )
 
-    def _open_dir(self, e):
-        target = self.save_path if self.save_path and os.path.exists(self.save_path) else os.getcwd()
-        os.startfile(target)
-        log(f"已打开文件夹: {target}")
+        self._selected_count_text = ft.Text(
+            value=f"已选 {len(self.selected_indices)}/{len(messages)} 条",
+            size=12, color=theme.COLORS["text_secondary"],
+        )
 
-    def _open_external(self, e):
-        if self.selected_file_path and os.path.exists(self.selected_file_path):
-            os.startfile(self.selected_file_path)
-            log(f"已打开文件: {self.selected_file_path}")
-        else:
-            log("请先选择一个文件", "error")
+        self._hexo_download_cb = ft.Checkbox(
+            label="下载图片/视频到本地",
+            value=False,
+            on_change=self._toggle_download_assets,
+            fill_color=theme.COLORS["blue"],
+            check_color=theme.COLORS["surface"],
+            label_style=ft.TextStyle(size=12, color=theme.COLORS["text_secondary"]),
+            disabled=False,
+        )
 
-    def _open_hexo_dir(self, e):
-        hexo_dir = os.path.join(os.getcwd(), "hexo_posts")
-        if os.path.exists(hexo_dir):
-            os.startfile(hexo_dir)
-            log(f"已打开Hexo输出目录: {hexo_dir}")
-        else:
-            log("Hexo输出目录不存在，请先转换文件", "error")
+        header_row = ft.Row(
+            controls=[  # type: ignore[arg-type]
+                self._select_all_cb,
+                self._selected_count_text,
+                ft.Container(expand=True),
+                self._hexo_download_cb,
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
 
-    def _convert_hexo(self, e):
-        if not self.selected_file_path:
-            log("请先选择要转换的文件", "error")
-            return
-
-        ext = os.path.splitext(self.selected_file_path)[1].lower()
-        output_dir = os.path.join(os.getcwd(), "hexo_posts")
-        os.makedirs(output_dir, exist_ok=True)
-
-        try:
-            if ext == ".json":
-                with open(self.selected_file_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                for idx, item in enumerate(data):
-                    timestamp = item.get("time", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                    content = item.get("content", "")
-                    username = item.get("username", "unknown")
-                    title_text = content[:50] + "..." if len(content) > 50 else content
-                    title_text = title_text.replace('"', "'").replace("\n", " ")
-
-                    hexo = f'---\ntitle: "{title_text}"\ndate: {timestamp}\ntags: [QQ空间, 说说]\ncategories: [生活记录]\n---\n\n'
-                    hexo += f"**发布者**: {username}\n**时间**: {timestamp}\n\n{content}\n\n"
-
-                    safe_name = re.sub(r'[<>:"/\\|?*]', '_', f"qzone_post_{idx}_{timestamp[:10]}")
-                    with open(os.path.join(output_dir, f"{safe_name}.md"), "w", encoding="utf-8") as out_f:
-                        out_f.write(hexo)
-
-                self.convert_status.value = f"已转换 {len(data)} 篇文章到Hexo格式"
-                log(f"转换完成！共 {len(data)} 篇，保存到: {output_dir}", "success")
-            else:
-                log("目前仅支持JSON文件转换为Hexo格式", "warning")
-        except Exception as ex:
-            self.convert_status.value = f"转换失败: {ex}"
-            log(f"转换失败: {ex}", "error")
-
-        self.page.update()
-
-
-def _build_action_group(title: str, actions: list) -> ft.Container:
-    return ft.Container(
-        content=ft.Column(
-            controls=[
-                ft.Text(title, size=14, weight=ft.FontWeight.W_600, color=theme.COLORS["text_secondary"]),
-                ft.Row(
-                    controls=[
-                        ft.ElevatedButton(
-                            content=ft.Row(
-                                [
-                                    ft.Icon(action["icon"], size=18),
-                                    ft.Text(action["label"], size=13),
-                                ],
-                                spacing=6,
-                            ),
-                            on_click=action["on_click"],
-                            style=ft.ButtonStyle(
-                                bgcolor={},
-                                shape=ft.RoundedRectangleBorder(radius=theme.BORDER_RADIUS["medium"]),
-                                side=ft.BorderSide(1, theme.COLORS["border"]),
-                                padding=ft.Padding(left=16, right=16, top=10, bottom=10),
-                            ),
-                        )
-                        for action in actions
-                    ],
-                    spacing=8,
-                    wrap=True,
+        action_row = ft.Row(
+            controls=[  # type: ignore[arg-type]
+                ft.Button(
+                    content=ft.Row(
+                        [ft.Icon(icon=ft.Icons.SWAP_HORIZ_ROUNDED, size=15), ft.Text(value="转Hexo (仅链接)", size=12)],
+                        spacing=6,
+                    ),
+                    on_click=self._convert_hexo_link,
+                    **theme.button_secondary(),
+                ),
+                ft.Button(
+                    content=ft.Row(
+                        [ft.Icon(icon=ft.Icons.CLOUD_DOWNLOAD_ROUNDED, size=15), ft.Text(value="转Hexo (下载资源)", size=12)],
+                        spacing=6,
+                    ),
+                    on_click=lambda e: self.page.run_task(self._convert_hexo_full, e),
+                    **theme.button_primary(),
                 ),
             ],
             spacing=8,
-        ),
-        padding=theme.SPACING["lg"],
-        border_radius=theme.BORDER_RADIUS["large"],
-        bgcolor=theme.COLORS["surface"],
-        shadow=theme.SHADOW["light"],
-    )
+        )
+
+        msg_cards: list[ft.Control] = [card for _, _, card in self._message_list_controls]
+
+        hexo_dir = self._find_hexo_dir()
+        if hexo_dir:
+            existing_info = ft.Container(
+                content=ft.Row(
+                    controls=[  # type: ignore[arg-type]
+                        ft.Icon(icon=ft.Icons.FOLDER_SPECIAL_ROUNDED, size=14, color=theme.COLORS["teal"]),
+                        ft.Text(value=f"已有Hexo输出: {hexo_dir}", size=12, color=theme.COLORS["teal"]),
+                        ft.TextButton(content=ft.Text("打开"), on_click=lambda _e: _open_path(hexo_dir), style=ft.ButtonStyle(padding=0)),
+                    ],
+                    spacing=6,
+                ),
+                padding=ft.Padding(left=12, right=12, top=6, bottom=6),
+                border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["teal"]),
+            )
+            msg_cards.insert(0, existing_info)
+
+        return ft.Container(
+            content=ft.Column(
+                controls=[  # type: ignore[arg-type]
+                    ft.Row(
+                        controls=[  # type: ignore[arg-type]
+                            ft.Icon(icon=ft.Icons.ARTICLE_OUTLINED, size=18, color=theme.COLORS["blue"]),
+                            ft.Text(value="选择说说转Hexo", size=15, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                        ],
+                        spacing=8,
+                    ),
+                    ft.Container(height=4),
+                    header_row,
+                    ft.Container(height=4),
+                    action_row,
+                    ft.Container(height=8),
+                    *msg_cards,
+                ],
+                spacing=4,
+            ),
+            padding=theme.SPACING["lg"],
+            **theme.card(radius="lg"),
+        )
+
+    def _build_files_section(self) -> ft.Container:
+        file_controls: list[ft.Control] = []
+        if self.save_path and os.path.exists(self.save_path):
+            files = []
+            for f in os.listdir(self.save_path):
+                fp = os.path.join(self.save_path, f)
+                if os.path.isfile(fp):
+                    ext = os.path.splitext(f)[1].lower()
+                    if ext in (".html", ".md", ".json", ".xlsx"):
+                        size_kb = os.path.getsize(fp) / 1024
+                        files.append((f, ext, size_kb, fp))
+
+            if files:
+                for fname, ext, size_kb, fp in files:
+                    icon_map = {
+                        ".html": ft.Icons.LANGUAGE_ROUNDED,
+                        ".md": ft.Icons.DESCRIPTION_ROUNDED,
+                        ".json": ft.Icons.DATA_OBJECT_ROUNDED,
+                        ".xlsx": ft.Icons.TABLE_CHART_ROUNDED,
+                    }
+                    icon = icon_map.get(ext, ft.Icons.INSERT_DRIVE_FILE_ROUNDED)
+                    file_controls.append(
+                        ft.Container(
+                            content=ft.Row(
+                                controls=[  # type: ignore[arg-type]
+                                    ft.Icon(icon=icon, size=16, color=theme.COLORS["blue"]),
+                                    ft.Text(value=fname, size=13, color=theme.COLORS["text_primary"], expand=True, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(value=f"{size_kb:.1f}KB", size=11, color=theme.COLORS["text_muted"]),
+                                    ft.IconButton(
+                                        icon=ft.Icons.OPEN_IN_NEW_ROUNDED,
+                                        icon_size=14,
+                                        icon_color=theme.COLORS["text_secondary"],
+                                        on_click=lambda _e, p=fp: _open_path(p),
+                                        tooltip="打开文件",
+                                        style=ft.ButtonStyle(padding=4, elevation=0),
+                                    ),
+                                ],
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            padding=ft.Padding(left=12, right=8, top=8, bottom=8),
+                            border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                            bgcolor=theme.COLORS["background"],
+                        )
+                    )
+            else:
+                file_controls.append(
+                    ft.Container(
+                        content=ft.Text(value="下载目录中暂无导出文件", size=13, color=theme.COLORS["text_secondary"]),
+                        padding=12,
+                    )
+                )
+        else:
+            file_controls.append(
+                ft.Container(
+                    content=ft.Text(value="尚未设置下载目录，请先获取数据", size=13, color=theme.COLORS["text_secondary"]),
+                    padding=12,
+                )
+            )
+
+        dir_actions: list[ft.Control] = []
+        if self.save_path and os.path.exists(self.save_path):
+            dir_actions.append(
+                ft.Button(
+                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_ROUNDED, size=15), ft.Text(value="打开下载目录", size=12)], spacing=6),
+                    on_click=lambda _e: _open_path(self.save_path),
+                    **theme.button_secondary(),
+                )
+            )
+        hexo_dir = self._find_hexo_dir()
+        if hexo_dir:
+            dir_actions.append(
+                ft.Button(
+                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_SPECIAL_ROUNDED, size=15), ft.Text(value="打开Hexo目录", size=12)], spacing=6),
+                    on_click=lambda _e: _open_path(hexo_dir),
+                    **theme.button_secondary(),
+                )
+            )
+
+        return ft.Container(
+            content=ft.Column(
+                controls=[  # type: ignore[arg-type]
+                    ft.Row(
+                        controls=[  # type: ignore[arg-type]
+                            ft.Icon(icon=ft.Icons.FOLDER_OPEN_ROUNDED, size=18, color=theme.COLORS["blue"]),
+                            ft.Text(value="已导出文件", size=15, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                        ],
+                        spacing=8,
+                    ),
+                    ft.Container(height=4),
+                    *dir_actions,
+                    ft.Container(height=8),
+                    *file_controls,
+                ],
+                spacing=4,
+            ),
+            padding=theme.SPACING["lg"],
+            **theme.card(radius="lg"),
+        )
+
+    def _find_hexo_dir(self) -> str:
+        if not self.save_path:
+            return ""
+        for name in ("hexo_blog", "hexo_posts"):
+            d = os.path.join(self.save_path, name)
+            if os.path.exists(d):
+                return d
+        return ""
+
+    def _toggle_select(self, idx: int, e):
+        if e.data == "true":
+            self.selected_indices.add(idx)
+        else:
+            self.selected_indices.discard(idx)
+        self._update_selection_ui()
+
+    def _on_card_tap(self, idx: int):
+        if idx in self.selected_indices:
+            self.selected_indices.discard(idx)
+        else:
+            self.selected_indices.add(idx)
+        self._update_selection_ui()
+
+    def _toggle_select_all(self, e):
+        messages = self.qzone_data.user_says
+        if e.data == "true":
+            self.selected_indices = set(range(len(messages)))
+        else:
+            self.selected_indices.clear()
+        self._update_selection_ui()
+
+    def _toggle_download_assets(self, e):
+        self.hexo_download_assets = e.data == "true"
+
+    def _update_selection_ui(self):
+        messages = self.qzone_data.user_says
+        self._selected_count_text.value = f"已选 {len(self.selected_indices)}/{len(messages)} 条"
+        for idx, checkbox, card in self._message_list_controls:
+            is_selected = idx in self.selected_indices
+            checkbox.value = is_selected
+            card.bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["blue"]) if is_selected else theme.COLORS["background"]
+            card.border = ft.Border.all(1, theme.COLORS["blue"] if is_selected else theme.COLORS["border_strong"])
+        self._select_all_cb.value = len(self.selected_indices) == len(messages) and len(messages) > 0
+        self.page.update()
+
+    def _get_selected_messages(self) -> list[Message]:
+        messages = self.qzone_data.user_says
+        return [messages[i] for i in sorted(self.selected_indices) if i < len(messages)]
+
+    def _update_status(self, message: str, show_progress: bool = False):
+        try:
+            if self._status_text:
+                self._status_text.value = message
+                self._status_text.visible = bool(message)
+            if self._progress_bar:
+                self._progress_bar.visible = show_progress
+            self.page.update()
+        except Exception:
+            pass
+
+    def _convert_hexo_link(self, _e):
+        selected = self._get_selected_messages()
+        if not selected:
+            self._update_status("⚠️ 请先选择要转换的说说")
+            log("请先选择要转换的说说", "warning")
+            return
+        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo格式（仅链接）...")
+        log(f"开始转换 {len(selected)} 条说说为Hexo格式（仅链接）...", "info")
+        try:
+            ExportService.export_hexo_markdown(self.qzone_data, selected)
+            self._update_status(f"✅ Hexo转换完成！共 {len(selected)} 篇")
+            log(f"Hexo转换完成！共 {len(selected)} 篇", "success")
+            self._refresh_page()
+        except Exception as ex:
+            self._update_status(f"❌ Hexo转换失败: {ex}")
+            log(f"Hexo转换失败: {ex}", "error")
+
+    async def _convert_hexo_full(self, _e):
+        selected = self._get_selected_messages()
+        if not selected:
+            self._update_status("⚠️ 请先选择要转换的说说")
+            log("请先选择要转换的说说", "warning")
+            return
+        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo博客（下载图片/视频）...", show_progress=True)
+        log(f"开始转换 {len(selected)} 条说说为Hexo博客（下载图片/视频）...", "info")
+        try:
+            await ExportService.export_hexo_markdown_full(
+                self.qzone_data,
+                selected,
+                self.http_client,
+                True,
+            )
+            self._update_status(f"✅ Hexo博客导出完成！共 {len(selected)} 篇（含下载资源）")
+            log(f"Hexo博客导出完成！共 {len(selected)} 篇", "success")
+            self._refresh_page()
+        except Exception as ex:
+            self._update_status(f"❌ Hexo转换失败: {ex}")
+            log(f"Hexo转换失败: {ex}", "error")
+            log(f"错误详情:\n{traceback.format_exc()}", "error")
+
+    def _refresh_page(self):
+        if self.on_refresh:
+            self.on_refresh()
+        else:
+            log("刷新页面失败: 未设置刷新回调", "warning")

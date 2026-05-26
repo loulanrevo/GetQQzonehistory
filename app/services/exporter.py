@@ -1,13 +1,33 @@
 from __future__ import annotations
 
+import asyncio
+import html as html_module
 import json
 import os
 import re
 from datetime import datetime
+from typing import Optional
+
+import httpx
 from openpyxl import Workbook
 
 from app.models import Message, QzoneData, User
 from app.utils.logger import log
+
+
+_EMOJI_PATTERN = re.compile(r'\[em\]e?\d+\[/em\]')
+
+
+def _clean_emoji(text: str) -> str:
+    return _EMOJI_PATTERN.sub('', text).strip()
+
+
+def _slugify(text: str, max_len: int = 60) -> str:
+    text = re.sub(r'[<>:"/\\|?*\n\r\t]', '_', text)
+    text = re.sub(r'_+', '_', text).strip('_')
+    if len(text) > max_len:
+        text = text[:max_len].rstrip('_')
+    return text or 'untitled'
 
 
 class ExportService:
@@ -90,7 +110,8 @@ class ExportService:
                 lines.append(f"- 内容: {item.content}")
                 for img in item.images:
                     lines.append(f"- 图片: ![]({img})")
-                for v_url in item.videos:
+                for v in item.videos:
+                    v_url = v.url if hasattr(v, 'url') else str(v)
                     lines.append(f"- 🎬 视频: {v_url}")
                 for m in item.music:
                     m_title = m.get("title", "未知")
@@ -146,20 +167,21 @@ class ExportService:
         for item in items:
             if not isinstance(item, Message):
                 continue
-            avatar = item.user.avatar_url if item.user else ""
-            nickname = item.user.username if item.user else "未知"
-            time_str = str(item.time) if item.time else ""
-            content = item.content or ""
+            avatar = html_module.escape(item.user.avatar_url if item.user else "")
+            nickname = html_module.escape(item.user.username if item.user else "未知")
+            time_str = html_module.escape(str(item.time) if item.time else "")
+            content = html_module.escape(item.content or "")
 
             img_html = ""
             for img_url in item.images:
-                img_html += f'<img src="{img_url}" class="img" alt="图片">'
+                img_html += f'<img src="{html_module.escape(img_url)}" class="img" alt="图片">'
 
             video_html = ""
             if item.videos:
                 video_html += '<div style="margin:10px 0"><strong>🎬 视频:</strong><br>'
-                for v_url in item.videos:
-                    video_html += f'<video controls style="max-width:100%;border-radius:8px;margin:5px 0"><source src="{v_url}"></video><br>'
+                for v in item.videos:
+                    v_url = v.url if hasattr(v, 'url') else str(v)
+                    video_html += f'<video controls style="max-width:100%;border-radius:8px;margin:5px 0"><source src="{html_module.escape(v_url)}"></video><br>'
                 video_html += '</div>'
 
             music_html = ""
@@ -167,12 +189,12 @@ class ExportService:
                 music_html += '<div style="margin:10px 0"><strong>🎵 音乐:</strong><ul>'
                 for m in item.music:
                     cover = m.get("cover", "")
-                    title = m.get("title", "未知")
+                    m_title = m.get("title", "未知")
                     author = m.get("author", "")
                     music_html += f'<li style="display:flex;align-items:center;gap:10px;margin:5px 0">'
                     if cover:
                         music_html += f'<img src="{cover}" style="width:50px;height:50px;border-radius:8px">'
-                    music_html += f'<div><strong>{title}</strong>{f" - {author}" if author else ""}</div></li>'
+                    music_html += f'<div><strong>{m_title}</strong>{f" - {author}" if author else ""}</div></li>'
                 music_html += '</ul></div>'
 
             location_html = ""
@@ -184,17 +206,17 @@ class ExportService:
                 comment_html += '<div class="comment"><div style="font-weight:bold;color:#333;margin-bottom:10px">评论 (' + str(len(item.comments)) + ')</div>'
                 for c in item.comments:
                     if c.content:
-                        avatar = c.user.avatar_url if c.user and c.user.avatar_url else ""
-                        author = c.user.username if c.user else "未知"
+                        avatar = html_module.escape(c.user.avatar_url if c.user and c.user.avatar_url else "")
+                        author = html_module.escape(c.user.username if c.user else "未知")
                         time_str = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else ""
-                        reply_html = f'<span class="reply-indicator">回复 @{c.reply_to}</span>' if c.reply_to else ""
+                        reply_html = f'<span class="reply-indicator">回复 @{html_module.escape(c.reply_to)}</span>' if c.reply_to else ""
 
                         comment_html += (
                             f'<div class="comment-item">'
                             f'<img src="{avatar}" class="comment-avatar" alt="{author}">'
                             f'<div class="comment-body">'
                             f'<div class="comment-author">{author}{reply_html}</div>'
-                            f'<div class="comment-text">{c.content}</div>'
+                            f'<div class="comment-text">{html_module.escape(c.content)}</div>'
                             f'<div class="comment-time">{time_str}</div>'
                             f'</div></div>'
                         )
@@ -202,7 +224,7 @@ class ExportService:
 
             forward_html = ""
             if item.forward_content:
-                forward_html = f'<div class="content" style="color:#999;border-left:3px solid #ddd;padding-left:10px">转发: {item.forward_content}</div>'
+                forward_html = f'<div class="content" style="color:#999;border-left:3px solid #ddd;padding-left:10px">转发: {html_module.escape(item.forward_content)}</div>'
 
             html_parts.append(
                 f'<div class="card"><div class="header">'
@@ -224,7 +246,11 @@ class ExportService:
     @staticmethod
     def export_hexo_markdown(data: QzoneData, items: list):
         output_dir = os.path.join(data.save_path or os.getcwd(), "hexo_posts")
-        os.makedirs(output_dir, exist_ok=True)
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+        except OSError as e:
+            log(f"创建Hexo输出目录失败: {e}", "error")
+            return
         count = 0
         for idx, item in enumerate(items):
             if not isinstance(item, Message):
@@ -244,8 +270,226 @@ class ExportService:
                     hexo += f"> **评论**: {c.display_text()}\n\n"
 
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', f"qzone_post_{idx}_{date_str}")
-            with open(os.path.join(output_dir, f"{safe_name}.md"), "w", encoding="utf-8") as f:
-                f.write(hexo)
+            try:
+                with open(os.path.join(output_dir, f"{safe_name}.md"), "w", encoding="utf-8") as f:
+                    f.write(hexo)
+            except OSError as e:
+                log(f"写入Hexo文件失败 {safe_name}: {e}", "error")
+                continue
             count += 1
 
         log(f"Hexo导出完成！共 {count} 篇到 {output_dir}", "success")
+
+    @staticmethod
+    async def _download_file(client: httpx.AsyncClient, url: str, save_path: str) -> bool:
+        try:
+            resp = await client.get(url, timeout=60.0, follow_redirects=True)
+            if resp.status_code == 200 and len(resp.content) > 0:
+                with open(save_path, "wb") as f:
+                    f.write(resp.content)
+                return True
+            return False
+        except Exception:
+            return False
+
+    @staticmethod
+    def _build_hexo_post_content(item: Message, asset_map: dict) -> str:
+        time_str = item.time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(item.time, datetime) else str(item.time)
+        content = _clean_emoji(item.content or "")
+
+        lines = []
+        lines.append(content)
+        lines.append("")
+
+        if item.location:
+            lines.append(f"📍 {item.location}")
+            lines.append("")
+
+        img_assets = asset_map.get("images", [])
+        for local_name in img_assets:
+            lines.append(f"![图片]({local_name})")
+            lines.append("")
+
+        vid_assets = asset_map.get("videos", [])
+        for local_name in vid_assets:
+            lines.append(f'<video controls style="max-width:100%;" preload="metadata">')
+            lines.append(f'  <source src="{local_name}" type="video/mp4">')
+            lines.append(f'  您的浏览器不支持视频播放')
+            lines.append(f'</video>')
+            lines.append("")
+
+        for m in item.music:
+            m_title = m.get("title", "未知")
+            author = m.get("author", "")
+            m_url = m.get("url", "")
+            cover = m.get("cover", "")
+            author_str = f" - {author}" if author else ""
+            lines.append(f"🎵 **{m_title}**{author_str}")
+            if m_url:
+                lines.append(f'<audio controls style="max-width:100%;" preload="metadata">')
+                lines.append(f'  <source src="{m_url}" type="audio/mpeg">')
+                lines.append(f'</audio>')
+            if cover:
+                lines.append(f"![{m_title}封面]({cover})")
+            lines.append("")
+
+        if item.forward_content:
+            lines.append("> **转发内容**")
+            fwd = _clean_emoji(item.forward_content)
+            for line in fwd.split("\n"):
+                lines.append(f"> {line}")
+            lines.append("")
+
+        if item.comments:
+            lines.append("---")
+            lines.append("")
+            lines.append(f"**💬 评论 ({len(item.comments)})**")
+            lines.append("")
+            for c in item.comments:
+                if not c.content:
+                    continue
+                c_author = c.user.username if c.user else "未知"
+                c_time = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else ""
+                reply_str = f" 回复 @{c.reply_to}" if c.reply_to else ""
+                c_content = _clean_emoji(c.content)
+                lines.append(f"- **{c_author}**{reply_str} ({c_time})：{c_content}")
+            lines.append("")
+
+        return "\n".join(lines)
+
+    @staticmethod
+    async def export_hexo_markdown_full(
+        data: QzoneData,
+        items: list,
+        client: Optional[httpx.AsyncClient] = None,
+        download_assets: bool = True,
+    ):
+        uin = data.now_login_user.uin if data.now_login_user else "unknown"
+        output_dir = os.path.join(data.save_path or os.getcwd(), "hexo_blog")
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+        except OSError as e:
+            log(f"创建Hexo博客目录失败: {e}", "error")
+            return
+
+        own_client = client is None
+        if own_client:
+            client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+
+        count = 0
+        img_ok = 0
+        img_fail = 0
+        vid_ok = 0
+        vid_fail = 0
+
+        try:
+            for idx, item in enumerate(items):
+                if not isinstance(item, Message):
+                    continue
+
+                time_str = item.time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(item.time, datetime) else str(item.time)
+                date_str = item.time.strftime("%Y-%m-%d") if isinstance(item.time, datetime) else str(item.time)[:10]
+                time_for_name = item.time.strftime("%Y%m%d_%H%M%S") if isinstance(item.time, datetime) else str(item.time)[:19].replace("-", "").replace(":", "").replace(" ", "_")
+
+                content = _clean_emoji(item.content or "")
+                title_text = _slugify(content[:50] if len(content) > 50 else content) or "说说"
+
+                post_name = f"{date_str}-{title_text}"
+                post_dir = os.path.join(output_dir, post_name)
+                try:
+                    os.makedirs(post_dir, exist_ok=True)
+                except OSError as e:
+                    log(f"创建文章目录失败 {post_name}: {e}", "error")
+                    continue
+
+                asset_map: dict[str, list[str]] = {"images": [], "videos": []}
+
+                if download_assets:
+                    for img_idx, img_url in enumerate(item.images):
+                        if not img_url or "http" not in img_url:
+                            continue
+                        ext = ".jpg"
+                        if ".png" in img_url.lower():
+                            ext = ".png"
+                        elif ".gif" in img_url.lower():
+                            ext = ".gif"
+                        elif ".webp" in img_url.lower():
+                            ext = ".webp"
+                        local_name = f"img_{img_idx + 1}{ext}"
+                        local_path = os.path.join(post_dir, local_name)
+                        success = await ExportService._download_file(client, img_url, local_path)
+                        if success:
+                            asset_map["images"].append(local_name)
+                            img_ok += 1
+                        else:
+                            asset_map["images"].append(img_url)
+                            img_fail += 1
+
+                    for vid_idx, vid_obj in enumerate(item.videos):
+                        vid_url = vid_obj.url if hasattr(vid_obj, 'url') else str(vid_obj)
+                        if not vid_url or "http" not in vid_url:
+                            continue
+                        ext = ".mp4"
+                        if ".mov" in vid_url.lower():
+                            ext = ".mov"
+                        elif ".webm" in vid_url.lower():
+                            ext = ".webm"
+                        local_name = f"video_{vid_idx + 1}{ext}"
+                        local_path = os.path.join(post_dir, local_name)
+                        success = await ExportService._download_file(client, vid_url, local_path)
+                        if success:
+                            asset_map["videos"].append(local_name)
+                            vid_ok += 1
+                        else:
+                            asset_map["videos"].append(vid_url)
+                            vid_fail += 1
+                else:
+                    asset_map["images"] = list(item.images)
+                    asset_map["videos"] = [v.url if isinstance(v, Video) else str(v) for v in item.videos]
+
+                tags = ["生活记录"]
+                categories = ["生活记录"]
+
+                front_matter_lines = [
+                    "---",
+                    f'title: "{title_text}"',
+                    f"date: {time_str}",
+                    f"tags:",
+                ]
+                for tag in tags:
+                    front_matter_lines.append(f"  - {tag}")
+                front_matter_lines.append("categories:")
+                for cat in categories:
+                    front_matter_lines.append(f"  - {cat}")
+                if item.topic_id:
+                    front_matter_lines.append(f"topic_id: {item.topic_id}")
+                front_matter_lines.append("---")
+                front_matter = "\n".join(front_matter_lines)
+
+                body = ExportService._build_hexo_post_content(item, asset_map)
+
+                md_content = front_matter + "\n\n" + body
+
+                md_path = os.path.join(post_dir, "index.md")
+                try:
+                    with open(md_path, "w", encoding="utf-8") as f:
+                        f.write(md_content)
+                except OSError as e:
+                    log(f"写入文章失败 {post_name}: {e}", "error")
+                    continue
+
+                count += 1
+                if count % 10 == 0:
+                    log(f"Hexo导出进度: {count}/{len(items)}", "info")
+
+        finally:
+            if own_client:
+                await client.aclose()
+
+        log(
+            f"Hexo博客导出完成！共 {count} 篇 | "
+            f"图片: {img_ok}成功/{img_fail}失败 | "
+            f"视频: {vid_ok}成功/{vid_fail}失败 | "
+            f"输出目录: {output_dir}",
+            "success",
+        )
