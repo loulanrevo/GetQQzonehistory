@@ -9,7 +9,7 @@ import httpx
 import app.config as cfg
 from app.models import QzoneData
 from app.ui.theme import theme
-from app.utils.logger import log
+from app.utils.logger import log, log_section, log_step, log_error_with_trace
 
 
 class LoginPage:
@@ -31,7 +31,7 @@ class LoginPage:
             width=180,
             height=180,
             fit=ft.BoxFit.CONTAIN,
-            border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+            border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
             visible=False,
         )
         self.qr_status_text = ft.Text("", size=13, color=theme.COLORS["text_secondary"])
@@ -63,7 +63,7 @@ class LoginPage:
                     padding=ft.Padding(left=40, right=40, top=32, bottom=32),
                     width=420,
                     bgcolor=theme.COLORS["surface"],
-                    border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
                 ),
             ],
@@ -92,7 +92,7 @@ class LoginPage:
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icons.KEY_ROUNDED,
+                            ft.Icon(ft.Icons.KEY_ROUNDED, size=14),
                             ft.Text("Cookies登录", size=13),
                         ],
                         spacing=6,
@@ -113,7 +113,7 @@ class LoginPage:
                     ft.Button(
                         content=ft.Row(
                             [
-                                ft.Icons.LOGIN_ROUNDED,
+                                ft.Icon(ft.Icons.LOGIN_ROUNDED, size=14),
                                 ft.Text("登录", size=13, weight=ft.FontWeight.W_500),
                             ],
                             spacing=8,
@@ -143,7 +143,7 @@ class LoginPage:
                     ft.Button(
                         content=ft.Row(
                             [
-                                ft.Icons.REFRESH_ROUNDED,
+                                ft.Icon(ft.Icons.REFRESH_ROUNDED, size=14),
                                 ft.Text("刷新二维码", size=13, weight=ft.FontWeight.W_500),
                             ],
                             spacing=8,
@@ -165,8 +165,9 @@ class LoginPage:
     async def _on_cookies_login(self, e):
         cookies_str = self.cookies_input.value.strip()
         if not cookies_str:
-            log("请输入Cookies", "error")
+            log("[错误] 请输入Cookies", "error")
             return
+        log_step("登录", "使用Cookies方式登录")
         await self._do_login(cookies_str)
 
     async def _do_login(self, cookies_input):
@@ -178,20 +179,20 @@ class LoginPage:
             else:
                 cookies = self._parse_cookies(cookies_input)
 
-            log("正在验证登录...", "info")
+            log_step("登录验证", "正在验证登录状态...")
             user = await get_user_info(self.client, cookies)
             if not user:
-                log("登录失败：无法获取用户信息", "error")
+                log("[错误] 登录失败：无法获取用户信息", "error")
                 return
 
             self.qzone_data.now_login_user = user
             self.page.session.store.set("user_cookies", cookies)
-            log(f"登录成功：{user.username}", "success")
+            log(f"[成功] 登录成功：{user.username} (uin={user.uin})", "success")
 
             if self.on_login_success:
                 await self.on_login_success(cookies)
         except Exception as ex:
-            log(f"登录失败: {ex}", "error")
+            log_error_with_trace(f"登录失败: {ex}", ex)
 
     @staticmethod
     def _parse_cookies(cookies_str: str) -> dict:
@@ -280,6 +281,7 @@ class LoginPage:
         if self._polling:
             return
         self._polling = True
+        log_section("扫码登录")
 
         from app.api.auth import fetch_qrcode, poll_qr_status, exchange_cookies
 
@@ -293,6 +295,7 @@ class LoginPage:
             base64_image, qrsig = await fetch_qrcode(self.client)
             if not base64_image or not qrsig:
                 self.qr_status_text.value = "获取二维码失败，请重试"
+                log_error_with_trace("获取二维码失败: base64_image或qrsig为空")
                 try:
                     self.page.update()
                 except Exception:
@@ -302,16 +305,18 @@ class LoginPage:
             self.qr_code_img.src = f"data:image/png;base64,{base64_image}"
             self.qr_code_img.visible = True
             self.qr_status_text.value = "请使用手机QQ扫描二维码"
+            log_step("扫码登录", "二维码已生成，等待用户扫描")
             try:
                 self.page.update()
             except Exception:
                 pass
 
             max_polls = 60
-            for _ in range(max_polls):
+            for poll_idx in range(max_polls):
                 await asyncio.sleep(cfg.POLL_INTERVAL)
 
                 if self.login_mode != "qr":
+                    log("[扫码] 已切换到其他登录模式，停止轮询")
                     return
 
                 status, resp_cookies, uin, extra = await poll_qr_status(self.client, qrsig)
@@ -360,6 +365,7 @@ class LoginPage:
                         await self._do_login(cookies)
                     else:
                         self.qr_status_text.value = "获取Cookies失败，请重试"
+                        log("[错误] 交换Cookies失败，返回为空", "error")
                         try:
                             self.page.update()
                         except Exception:
@@ -367,6 +373,7 @@ class LoginPage:
                     return
                 else:
                     self.qr_status_text.value = "未知状态，请重试"
+                    log(f"[错误] 二维码状态未知: {status}", "error")
                     try:
                         self.page.update()
                     except Exception:
@@ -375,13 +382,14 @@ class LoginPage:
 
             self.qr_status_text.value = "二维码已过期，请刷新"
             self.qr_code_img.visible = False
+            log("[扫码] 轮询次数已达上限，二维码过期")
             try:
                 self.page.update()
             except Exception:
                 pass
         except Exception as ex:
             self.qr_status_text.value = f"错误: {ex}"
-            log(f"二维码登录失败: {ex}", "error")
+            log_error_with_trace(f"二维码登录失败: {ex}", ex)
             try:
                 self.page.update()
             except Exception:
@@ -412,7 +420,7 @@ def _build_login_header() -> ft.Column:
                 content=ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=28, color=theme.COLORS["text"]),
                 width=56,
                 height=56,
-                border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
             ),

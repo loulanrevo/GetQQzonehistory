@@ -15,11 +15,32 @@ from app.models import Message, QzoneData, User
 from app.utils.logger import log
 
 
-_EMOJI_PATTERN = re.compile(r'\[em\]e?\d+\[/em\]')
+_EMOJI_PATTERN = re.compile(r'\[em\](e?\d+)\[/em\]')
+
+_EMOJI_IMG_URL_TEMPLATE = "https://qzonestyle.gtimg.cn/qzone/em/{code}.gif"
+
+
+def _escape_yaml_string(s: str) -> str:
+    s = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return s
 
 
 def _clean_emoji(text: str) -> str:
     return _EMOJI_PATTERN.sub('', text).strip()
+
+
+def _render_emoji(text: str | None) -> str:
+    if not text:
+        return ""
+
+    def _replace_emoji(match: re.Match) -> str:
+        code = match.group(1)
+        url = _EMOJI_IMG_URL_TEMPLATE.format(code=code)
+        return f"![emoji]({url})"
+
+    text = _EMOJI_PATTERN.sub(_replace_emoji, text)
+    text = text.replace("\n", "  \n")
+    return text
 
 
 def _slugify(text: str, max_len: int = 60) -> str:
@@ -34,7 +55,8 @@ class ExportService:
     @staticmethod
     def _get_save_path(data: QzoneData, title: str, ext: str) -> str:
         uin = data.now_login_user.uin if data.now_login_user else "unknown"
-        return os.path.join(data.save_path or os.getcwd(), f"{uin}_{title}_data.{ext}")
+        safe_title = re.sub(r'[<>:"/\\|?*]', '_', title)
+        return os.path.join(data.save_path or os.getcwd(), f"{uin}_{safe_title}_data.{ext}")
 
     @staticmethod
     def export_json(data: QzoneData, items: list, title: str):
@@ -144,7 +166,7 @@ class ExportService:
         html_parts = [
             '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
-            f'<title>{title}</title>',
+            f'<title>{html_module.escape(title)}</title>',
             '<style>body{font-family:Arial,sans-serif;background:#f4f4f4;display:flex;justify-content:center;padding:20px}',
             '.container{display:flex;flex-direction:column;gap:20px;width:60%}',
             '.card{background:#fff;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,.1);overflow:hidden;padding:15px}',
@@ -259,9 +281,9 @@ class ExportService:
             date_str = item.time.strftime("%Y-%m-%d") if isinstance(item.time, datetime) else str(item.time)[:10]
             content = item.content or ""
             title_text = content[:50] + "..." if len(content) > 50 else content
-            title_text = title_text.replace('"', "'").replace("\n", " ")
+            title_text = title_text.replace("\n", " ")
 
-            hexo = f'---\ntitle: "{title_text}"\ndate: {time_str}\ntags: [QQ空间, 说说]\ncategories: [生活记录]\n---\n\n'
+            hexo = f'---\ntitle: "{_escape_yaml_string(title_text)}"\ndate: {time_str}\ntags: [QQ空间, 说说]\ncategories: [生活记录]\n---\n\n'
             hexo += f"**发布者**: {item.user.username if item.user else '未知'}\n**时间**: {time_str}\n\n{content}\n\n"
             for img_url in item.images:
                 hexo += f"![图片]({img_url})\n\n"
@@ -452,7 +474,7 @@ class ExportService:
 
                 front_matter_lines = [
                     "---",
-                    f'title: "{title_text}"',
+                    f'title: "{_escape_yaml_string(title_text)}"',
                     f"date: {time_str}",
                     f"tags:",
                 ]

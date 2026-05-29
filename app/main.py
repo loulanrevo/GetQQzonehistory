@@ -9,25 +9,30 @@ if _project_root not in sys.path:
 import flet as ft
 
 from app.ui.app import QzoneApp
-from app.utils.logger import log
+from app.utils.logger import log, log_section, log_error_with_trace
 
 
 async def main(page: ft.Page):
+    log_section("应用启动")
+    log("[启动] 正在初始化应用...")
     try:
         page.window.width = 1280
         page.window.height = 800
-    except Exception:
-        pass
+        log("[启动] 窗口尺寸设置完成: 1280x800")
+    except Exception as e:
+        log(f"[启动] 窗口尺寸设置失败: {e}", "warning")
     try:
         await page.window.center()
-    except Exception:
-        pass
+        log("[启动] 窗口已居中")
+    except Exception as e:
+        log(f"[启动] 窗口居中失败: {e}", "warning")
     try:
+        log("[启动] 正在构建应用界面...")
         app = QzoneApp(page)
         app.build()
+        log("[启动] 应用构建完成")
     except Exception as ex:
-        log(f"应用启动失败: {ex}", "error")
-        log(f"错误详情:\n{traceback.format_exc()}", "error")
+        log_error_with_trace(f"应用启动失败: {ex}", ex)
         try:
             page.add(
                 ft.Column(

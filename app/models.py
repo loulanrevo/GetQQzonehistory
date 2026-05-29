@@ -70,6 +70,7 @@ class Comment:
     reply_to: Optional[str] = None
     reply_to_uin: str = ""
     children: list[Comment] = field(default_factory=list)
+    images: list[str] = field(default_factory=list)
 
     def __hash__(self):
         return hash((self.content or "", self.comment_type, self.reply_to, getattr(self.user, 'uin', None) if self.user else None, self.time))
@@ -85,19 +86,20 @@ class Comment:
 
     def to_dict(self) -> dict:
         return {
-            "username": self.user.username if self.user else None,
-            "uin": self.user.uin if self.user else None,
-            "avatar_url": self.user.avatar_url if self.user else None,
+            "username": self.user.username if self.user and self.user.username else None,
+            "uin": self.user.uin if self.user and self.user.uin else None,
+            "avatar_url": self.user.avatar_url if self.user and self.user.avatar_url else None,
             "time": str(self.time) if self.time else None,
             "content": self.content,
             "type": self.comment_type,
             "reply_to": self.reply_to,
             "reply_to_uin": self.reply_to_uin,
+            "images": self.images,
             "children": [c.to_dict() for c in self.children],
         }
 
     def display_text(self) -> str:
-        name = self.user.username if self.user else "未知"
+        name = self.user.username if self.user and self.user.username else "未知"
         if self.reply_to:
             return f"{name} 回复 @{self.reply_to}：{self.content or ''}"
         return f"{name}：{self.content or ''}"
@@ -137,13 +139,13 @@ class Message:
 
     def to_dict(self) -> dict:
         return {
-            "username": self.user.username if self.user else None,
+            "username": self.user.username if self.user and self.user.username else None,
             "type": self.msg_type,
             "time": str(self.time) if self.time else None,
             "content": self.content,
             "images": json.dumps(self.images, ensure_ascii=False) if self.images else "",
             "comments": [c.to_dict() for c in self.comments],
-            "avatar_url": self.user.avatar_url if self.user else None,
+            "avatar_url": self.user.avatar_url if self.user and self.user.avatar_url else None,
             "forward_content": self.forward_content,
             "topic_id": self.topic_id,
             "videos": json.dumps([v.to_dict() for v in self.videos], ensure_ascii=False) if self.videos else "",

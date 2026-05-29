@@ -4,6 +4,7 @@ import traceback
 from typing import Callable, Optional
 
 import flet as ft
+import httpx
 
 from app.models import Message, QzoneData
 from app.ui.components.image_viewer import build_image_viewer
@@ -15,6 +16,7 @@ def create_pictures_page(
     page: ft.Page,
     qzone_data: QzoneData,
     on_save_image: Optional[Callable] = None,
+    http_client: Optional[httpx.AsyncClient] = None,
 ) -> ft.Column:
     try:
         all_with_images: list[Message] = []
@@ -26,7 +28,7 @@ def create_pictures_page(
                     seen_urls.add(url_key)
                     all_with_images.append(msg)
 
-        return build_image_viewer(page, all_with_images, on_save_image)
+        return build_image_viewer(page, all_with_images, on_save_image, http_client)
     except Exception as ex:
         log(f"构建照片墙页面失败: {ex}", "error")
         log(f"错误详情:\n{traceback.format_exc()}", "error")

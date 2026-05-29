@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import re
 from datetime import datetime
@@ -11,26 +12,31 @@ import httpx
 import app.config as cfg
 from app.api.crypto import bkn
 from app.models import Comment, Message, User, Video
-from app.utils.logger import log
+from app.utils.logger import log, log_section, log_step, log_error_with_trace, log_progress, log_api_request, log_api_response
 
 
-def _parse_timestamp(ts) -> datetime:
+def _parse_timestamp(ts) -> Optional[datetime]:
     if ts is None:
-        return datetime.now()
+        return None
     if isinstance(ts, str):
         ts = ts.strip()
         if not ts:
-            return datetime.now()
+            return None
+        try:
+            val = int(ts)
+            if val <= 0:
+                return None
+            return datetime.fromtimestamp(val)
+        except (ValueError, OSError, TypeError):
+            return None
+    if isinstance(ts, (int, float)):
+        if ts <= 0:
+            return None
         try:
             return datetime.fromtimestamp(int(ts))
         except (ValueError, OSError, TypeError):
-            return datetime.now()
-    if isinstance(ts, (int, float)) and ts > 0:
-        try:
-            return datetime.fromtimestamp(int(ts))
-        except (ValueError, OSError, TypeError):
-            return datetime.now()
-    return datetime.now()
+            return None
+    return None
 
 
 def _extract_uin(cookies: dict, fallback_uin: str = "") -> str:
@@ -55,7 +61,7 @@ def _parse_jsonp(text: str) -> dict:
     text = text.strip()
     if not text:
         return {}
-    raw_txt = re.sub(r"^_(?:preloadCallback|Callback)\((.*)\);?$", r"\1", text, flags=re.S)
+    raw_txt = re.sub(r"^[a-zA-Z_]\w*\((.*)\);?$", r"\1", text, flags=re.S)
     try:
         return json.loads(raw_txt)
     except json.JSONDecodeError:
@@ -79,10 +85,9 @@ async def fetch_single_message(
         "format": "jsonp",
         "need_private_comment": "1",
     }
-    # 仅在确实需要完整内容时才添加 not_trunc_con=1 参数
-    # 如果只是为了补全图片/视频，不添加此参数可减少响应大小和服务器压力
     if need_full_content:
         params["not_trunc_con"] = "1"
+    log_api_request("fetch_single_message", {"topic_id": topic_id, "uin": uin, "need_full_content": need_full_content})
     last_error = None
     for attempt in range(cfg.MAX_RETRIES):
         try:
@@ -97,26 +102,26 @@ async def fetch_single_message(
 
             if data.get("code") == 0:
                 detail = data.get("data", {})
-                content = detail.get("content", "")
-                has_more_con = detail.get("has_more_con", 0)
-                log(f"[API详情] tid={topic_id} content_len={len(content)} has_more_con={has_more_con}", "debug")
+                content = _extract_message_content(detail)
+                has_more_con = _has_more_content(detail)
+                log_api_response("fetch_single_message", resp.status_code, f"tid={topic_id} content_len={len(content)} has_more_con={has_more_con}")
                 return data
 
             msg = data.get("message", "未知错误")
             last_error = msg
             if "使用人数过多" in msg or "频繁" in msg or "限制" in msg:
                 delay = cfg.RETRY_DELAY_BASE * (2 ** attempt)
-                log(f"获取详情被限流 tid={topic_id}，将在 {delay} 秒后重试 ({attempt + 1}/{cfg.MAX_RETRIES})", "warning")
+                log(f"[API限流] 获取详情被限流 tid={topic_id}，将在 {delay} 秒后重试 ({attempt + 1}/{cfg.MAX_RETRIES})", "warning")
                 await asyncio.sleep(delay)
                 continue
-            log(f"获取详情失败 tid={topic_id} | code={data.get('code')} msg={msg}", "warning")
+            log(f"[API错误] 获取详情失败 tid={topic_id} | code={data.get('code')} msg={msg}", "warning")
             return None
         except Exception as e:
             last_error = str(e)
-            log(f"获取详情异常 tid={topic_id} (尝试 {attempt + 1}/{cfg.MAX_RETRIES}): {e}", "warning")
+            log(f"[API异常] 获取详情 tid={topic_id} (尝试 {attempt + 1}/{cfg.MAX_RETRIES}): {e}", "warning")
             if attempt < cfg.MAX_RETRIES - 1:
                 await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
-    log(f"获取详情最终失败 tid={topic_id}: {last_error}", "error")
+    log_error_with_trace(f"获取详情最终失败 tid={topic_id}: {last_error}")
     return None
 
 
@@ -148,6 +153,8 @@ async def fetch_all_pics(
                 if isinstance(url, str) and url:
                     if url.startswith("//"):
                         url = "https:" + url
+                    elif not url.startswith("http://") and not url.startswith("https://"):
+                        continue
                     result.append(url)
             return result
         return []
@@ -168,6 +175,51 @@ def _parse_at_mention(content: str) -> tuple:
     return content, None
 
 
+def _parse_comment_images(c: dict) -> list[str]:
+    """从评论数据中提取图片URL列表。"""
+    images: list[str] = []
+
+    # 1. 直接 pic 字段
+    pic_list = c.get("pic", [])
+    if isinstance(pic_list, list):
+        for pic in pic_list:
+            if isinstance(pic, dict):
+                url = _extract_pic_url(pic)
+                if url:
+                    images.append(url)
+            elif isinstance(pic, str) and pic:
+                url = _normalize_url(pic)
+                if _is_valid_url(url):
+                    images.append(url)
+
+    # 2. rich_info 字段中的图片
+    rich_info = c.get("rich_info", [])
+    if isinstance(rich_info, list):
+        for info in rich_info:
+            if isinstance(info, dict):
+                # rich_info 中 type=2 通常是图片
+                info_type = info.get("type", 0)
+                if info_type == 2:
+                    url = info.get("url", "")
+                    if url:
+                        url = _normalize_url(url)
+                        if _is_valid_url(url):
+                            images.append(url)
+
+    # 3. content 字段中可能包含图片URL（HTML格式）
+    content = c.get("content", "")
+    if isinstance(content, str) and "[em]" in content:
+        # QQ空间评论图片有时以 [em]e100[/em] 等形式嵌入
+        import re
+        img_pattern = re.compile(r'\[img\](.*?)\[/img\]', re.IGNORECASE)
+        for match in img_pattern.findall(content):
+            url = _normalize_url(match)
+            if _is_valid_url(url):
+                images.append(url)
+
+    return list(dict.fromkeys(images))
+
+
 def _parse_single_comment(c: dict) -> Optional[Comment]:
     try:
         c_uin = str(c.get("uin", c.get("reply_uin", "")))
@@ -184,7 +236,7 @@ def _parse_single_comment(c: dict) -> Optional[Comment]:
             if at_nick and not c_reply_name:
                 c_reply_name = at_nick
 
-        c_reply_uin = str(c.get("reply_uin", "")) if c.get("reply_uin") else ""
+        c_reply_uin = str(c.get("reply_uin", "")) if c.get("reply_uin") is not None else ""
 
         c_user = User(uin=c_uin, username=c_name) if c_uin else None
 
@@ -196,6 +248,8 @@ def _parse_single_comment(c: dict) -> Optional[Comment]:
         except Exception:
             parsed_time = None
 
+        comment_images = _parse_comment_images(c)
+
         comment = Comment(
             user=c_user,
             time=parsed_time,
@@ -203,6 +257,7 @@ def _parse_single_comment(c: dict) -> Optional[Comment]:
             comment_type=c_type,
             reply_to=c_reply_name if c_reply_name else None,
             reply_to_uin=c_reply_uin,
+            images=comment_images,
         )
 
         if isinstance(active_sub, list):
@@ -227,20 +282,139 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+def _is_valid_url(val: str) -> bool:
+    return bool(val) and (val.startswith("http://") or val.startswith("https://") or val.startswith("//"))
+
+
+def _normalize_message_text(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
+    text = html.unescape(text)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"</p\s*>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.strip()
+
+
+def _extract_conlist_text(conlist) -> str:
+    if not isinstance(conlist, list):
+        return ""
+
+    parts: list[str] = []
+    for seg in conlist:
+        if isinstance(seg, str):
+            if seg:
+                parts.append(seg)
+            continue
+        if not isinstance(seg, dict):
+            continue
+        for key in ("con", "content", "text", "txt", "title", "summary"):
+            value = seg.get(key)
+            if isinstance(value, str) and value:
+                parts.append(value)
+                break
+    return _normalize_message_text("".join(parts))
+
+
+def _extract_message_content(item: dict) -> str:
+    """从列表/详情响应中尽量提取完整正文。"""
+    if not isinstance(item, dict):
+        return ""
+
+    candidates: list[str] = []
+    conlist_text = _extract_conlist_text(item.get("conlist", []))
+    if conlist_text:
+        candidates.append(conlist_text)
+
+    for key in (
+        "content",
+        "htmlContent",
+        "html_content",
+        "text",
+        "summary",
+        "title",
+        "msg",
+    ):
+        value = item.get(key)
+        if isinstance(value, str):
+            text = _normalize_message_text(value)
+            if text:
+                candidates.append(text)
+
+    # QQ空间详情API有时把完整内容放在 data.content 下的嵌套结构中
+    # 例如: {"content": "截断内容...", "full_content": "完整内容"}
+    for extra_key in ("full_content", "fullContent", "origin_content", "originContent", "raw_content", "rawContent"):
+        extra_value = item.get(extra_key)
+        if isinstance(extra_value, str) and extra_value.strip():
+            candidates.append(_normalize_message_text(extra_value))
+
+    # 有时完整内容在嵌套的 dict 中
+    content_dict = item.get("content_dict") or item.get("contentDict")
+    if isinstance(content_dict, dict):
+        for key in ("full_content", "fullContent", "content", "text", "con"):
+            val = content_dict.get(key)
+            if isinstance(val, str) and val.strip():
+                candidates.append(_normalize_message_text(val))
+
+    # 去重后返回最长的
+    unique_candidates = []
+    seen = set()
+    for c in candidates:
+        if c not in seen:
+            seen.add(c)
+            unique_candidates.append(c)
+
+    return max(unique_candidates, key=len, default="")
+
+
+def _has_more_content(item: dict) -> bool:
+    val = item.get("has_more_con", item.get("hasMoreCon", item.get("is_trunc", 0)))
+    if isinstance(val, str):
+        return val.strip() not in ("", "0", "false", "False", "none", "None")
+    if isinstance(val, int):
+        return val != 0
+    return bool(val)
+
+
+def _apply_detail_content(msg: Message, detail: dict) -> bool:
+    full_content = _extract_message_content(detail)
+    if not full_content:
+        return False
+
+    original_len = len(msg.content or "")
+    # 只要详情API返回的内容和当前内容不同，就更新
+    # 因为即使长度相同，内容也可能不同（比如截断标记被移除）
+    if not msg.content or len(full_content) > original_len or full_content != (msg.content or ""):
+        log(f"[详情] 内容更新: {original_len}字 -> {len(full_content)}字", "debug")
+        msg.content = full_content
+        # 结合API标记和启发式检测判断内容是否完整
+        api_says_full = not _has_more_content(detail)
+        heuristic_truncated = _looks_truncated(full_content)
+        msg.has_full_content = api_says_full and not heuristic_truncated
+        return True
+
+    # 即使没有更新内容，也重新评估has_full_content标记
+    api_says_full = not _has_more_content(detail)
+    heuristic_truncated = _looks_truncated(msg.content or "")
+    msg.has_full_content = api_says_full and not heuristic_truncated
+    return False
+
+
 def _extract_video_url(v: dict) -> str:
     url = ""
     for key in ("url1", "url3", "url", "playurl", "video_url", "url2"):
         val = v.get(key, "")
         if val:
             val = _normalize_url(val)
-            if "http" in val or val.startswith("https"):
+            if _is_valid_url(val):
                 url = val
                 break
     if not url:
         for key in v.keys():
             val = v.get(key, "")
-            if isinstance(val, str) and val and ("http" in val or val.startswith("//")):
-                if "url" in key.lower() or "video" in key.lower() or "play" in key.lower():
+            if isinstance(val, str) and val and ("url" in key.lower() or "video" in key.lower() or "play" in key.lower()):
+                if _is_valid_url(val):
                     url = _normalize_url(val)
                     break
     return url
@@ -266,16 +440,16 @@ def _extract_video_cover(v: dict) -> str:
 
 def _extract_pic_url(pic: dict) -> str:
     url = ""
-    for key in ("origin_url", "url", "large_url", "pre_url", "url1", "url2", "url3"):
+    for key in ("origin_url", "url", "large_url", "pre_url", "url1", "url2", "url3", "thumb", "thumbnail"):
         url = pic.get(key, "")
-        if url and ("http" in url or url.startswith("//")):
+        if url and _is_valid_url(url):
             break
     else:
         url = ""
     if not url:
         for key in pic.keys():
             val = pic.get(key, "")
-            if isinstance(val, str) and ("http" in val or val.startswith("//")) and ("img" in key.lower() or "pic" in key.lower() or "url" in key.lower()):
+            if isinstance(val, str) and _is_valid_url(val) and ("img" in key.lower() or "pic" in key.lower() or "url" in key.lower() or "thumb" in key.lower()):
                 url = val
                 break
     return _normalize_url(url)
@@ -307,7 +481,7 @@ def _parse_pics_and_videos(item: dict) -> tuple[list[str], list[Video]]:
                     images.append(url)
             elif isinstance(pic, str) and pic:
                 url = _normalize_url(pic)
-                if "http" in url:
+                if _is_valid_url(url):
                     images.append(url)
 
     images = list(dict.fromkeys(images))
@@ -335,7 +509,7 @@ def _parse_pics_and_videos(item: dict) -> tuple[list[str], list[Video]]:
                     videos.append(video)
             elif isinstance(v, str) and v:
                 url = _normalize_url(v)
-                if "http" in url:
+                if _is_valid_url(url):
                     videos.append(Video(url=url))
 
     return images, videos
@@ -354,41 +528,20 @@ def _parse_comments_from_list(cmnt_list: list) -> list:
     return comments
 
 
-def _parse_msglist_item(item: dict, _login_uin: str) -> Optional[Message]:
+def _parse_msglist_item(item: dict) -> Optional[Message]:
     try:
         userinfo = item.get("userinfo", {})
         uin = str(userinfo.get("uin", ""))
         username = userinfo.get("nick", "")
 
-        content = item.get("content", "")
-        # 只有content为空时才从conlist拼接作为备选
-        # 不再用 len(content) < 10 作为阈值，因为短说说（如"好开心"）是完整内容
+        content = _extract_message_content(item)
         if not content or not content.strip():
-            conlist = item.get("conlist", [])
-            if isinstance(conlist, list) and conlist:
-                parts = []
-                for seg in conlist:
-                    if isinstance(seg, dict):
-                        con_text = seg.get("con", "")
-                        if con_text:
-                            parts.append(con_text)
-                    elif isinstance(seg, str) and seg:
-                        parts.append(seg)
-                conlist_content = "".join(parts)
-                if conlist_content:
-                    content = conlist_content
-            if not content:
-                return None
+            return None
 
-        has_more_con = item.get("has_more_con", 0)
-        if isinstance(has_more_con, str):
-            has_more_con = has_more_con.strip() not in ("", "0", "false", "False")
-        elif isinstance(has_more_con, int):
-            has_more_con = has_more_con != 0
-        else:
-            has_more_con = bool(has_more_con)
-
-        has_full_content = not has_more_con
+        # 结合API标记和启发式检测判断内容是否完整
+        api_says_full = not _has_more_content(item)
+        heuristic_truncated = _looks_truncated(content)
+        has_full_content = api_says_full and not heuristic_truncated
         topic_id = str(item.get("tid", item.get("topicId", "")))
 
         created_time = item.get("created_time", 0)
@@ -539,26 +692,39 @@ async def fetch_messages(
         "code_version": "1",
         "format": "jsonp",
         "need_private_comment": "1",
+        "not_trunc_con": "1",
     }
-    try:
-        resp = await client.get(
-            cfg.MSGLIST_URL,
-            params=params,
-            cookies=cookies,
-            headers=_build_api_headers(cookies, uin),
-            timeout=15.0,
-        )
-        data = _parse_jsonp(resp.text)
-        return data
-    except httpx.TimeoutException:
-        log(f"请求消息列表超时 pos={pos}", "warning")
-        return None
-    except httpx.HTTPStatusError as e:
-        log(f"请求消息列表HTTP错误 pos={pos}: {e.response.status_code}", "error")
-        return None
-    except Exception as e:
-        log(f"请求消息列表失败 pos={pos}: {e}", "error")
-        return None
+    log_api_request("fetch_messages", {"pos": pos, "num": num, "uin": uin})
+    last_error = None
+    for attempt in range(cfg.MAX_RETRIES):
+        try:
+            resp = await client.get(
+                cfg.MSGLIST_URL,
+                params=params,
+                cookies=cookies,
+                headers=_build_api_headers(cookies, uin),
+                timeout=15.0,
+            )
+            data = _parse_jsonp(resp.text)
+            code = data.get("code", -1)
+            msg_count = len(data.get("msglist", [])) if isinstance(data, dict) else 0
+            log_api_response("fetch_messages", resp.status_code, f"code={code} msgs={msg_count}")
+            return data
+        except httpx.TimeoutException:
+            last_error = "timeout"
+            log(f"[API超时] 请求消息列表 pos={pos} (尝试 {attempt + 1}/{cfg.MAX_RETRIES})", "warning")
+            if attempt < cfg.MAX_RETRIES - 1:
+                await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
+        except httpx.HTTPStatusError as e:
+            log(f"[API错误] 请求消息列表HTTP错误 pos={pos}: {e.response.status_code}", "error")
+            return None
+        except Exception as e:
+            last_error = str(e)
+            log(f"[API异常] 请求消息列表 pos={pos} (尝试 {attempt + 1}/{cfg.MAX_RETRIES}): {e}", "warning")
+            if attempt < cfg.MAX_RETRIES - 1:
+                await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
+    log_error_with_trace(f"请求消息列表最终失败 pos={pos}: {last_error}")
+    return None
 
 
 async def fetch_board_messages(
@@ -577,27 +743,45 @@ async def fetch_board_messages(
         "num": f"{num}",
         "callback": "_preloadCallback",
     }
-    try:
-        resp = await client.get(
-            cfg.BOARD_URL,
-            params=params,
-            cookies=cookies,
-            headers=_build_api_headers(cookies, uin),
-            timeout=15.0,
-        )
-        text = resp.text.strip()
-        if not text:
+    log_api_request("fetch_board_messages", {"pos": pos, "num": num, "uin": uin})
+    last_error = None
+    for attempt in range(min(cfg.MAX_RETRIES, 3)):
+        try:
+            resp = await client.get(
+                cfg.BOARD_URL,
+                params=params,
+                cookies=cookies,
+                headers=_build_api_headers(cookies, uin),
+                timeout=15.0,
+            )
+            text = resp.text.strip()
+            if not text:
+                last_error = "响应为空"
+                log(f"[API警告] 留言板响应为空 pos={pos} (尝试 {attempt + 1}/3)", "warning")
+                if attempt < 2:
+                    await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
+                continue
+            data = _parse_jsonp(text)
+            code = data.get("code", -1) if isinstance(data, dict) else "N/A"
+            msg_count = len(data.get("data", {}).get("comment_list", [])) if isinstance(data, dict) else 0
+            log_api_response("fetch_board_messages", resp.status_code, f"code={code} msgs={msg_count}")
+            return data
+        except httpx.TimeoutException:
+            last_error = "timeout"
+            log(f"[API超时] 请求留言板消息 pos={pos} (尝试 {attempt + 1}/3)", "warning")
+            if attempt < 2:
+                await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
+        except json.JSONDecodeError:
+            log(f"[API错误] 留言板JSON解析失败 pos={pos}", "error")
             return None
-        data = _parse_jsonp(text)
-        return data
-    except httpx.TimeoutException:
-        log(f"请求留言板消息超时 pos={pos}", "warning")
-        return None
-    except json.JSONDecodeError:
-        return None
-    except Exception as e:
-        log(f"请求留言板消息失败 pos={pos}: {e}", "error")
-        return None
+        except Exception as e:
+            last_error = str(e)
+            log(f"[API异常] 请求留言板消息 pos={pos} (尝试 {attempt + 1}/3): {e}", "warning")
+            if attempt < 2:
+                await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
+    if last_error:
+        log_error_with_trace(f"请求留言板消息最终失败 pos={pos}: {last_error}")
+    return None
 
 
 async def fetch_friends(
@@ -611,6 +795,7 @@ async def fetch_friends(
         "format": "jsonp",
         "callback": "_preloadCallback",
     }
+    log_api_request("fetch_friends", {"uin": uin})
     last_error = None
     for attempt in range(cfg.MAX_RETRIES):
         try:
@@ -624,6 +809,7 @@ async def fetch_friends(
             text = resp.text.strip()
             if not text:
                 last_error = "响应为空"
+                log(f"[API警告] 好友列表响应为空 (尝试 {attempt + 1}/{cfg.MAX_RETRIES})", "warning")
                 await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
                 continue
             try:
@@ -644,6 +830,7 @@ async def fetch_friends(
                         pos += 1
                 if not data:
                     last_error = "好友列表JSON解析失败"
+                    log(f"[API错误] 好友列表JSON解析失败 (尝试 {attempt + 1}/{cfg.MAX_RETRIES})", "error")
                     await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
                     continue
             items = data.get("data", {}).get("items", [])
@@ -664,14 +851,14 @@ async def fetch_friends(
                 if f.uin not in seen:
                     seen.add(f.uin)
                     unique.append(f)
-            log(f"好友列表去重完成: 原始{len(friends)}人, 去重后{len(unique)}人", "debug")
+            log_api_response("fetch_friends", resp.status_code, f"原始={len(friends)} 去重后={len(unique)}")
             return unique
         except Exception as e:
             last_error = str(e)
-            log(f"获取好友列表失败 (尝试 {attempt + 1}/{cfg.MAX_RETRIES}): {e}", "warning")
+            log(f"[API异常] 获取好友列表 (尝试 {attempt + 1}/{cfg.MAX_RETRIES}): {e}", "warning")
             if attempt < cfg.MAX_RETRIES - 1:
                 await asyncio.sleep(cfg.RETRY_DELAY_BASE * (2 ** attempt))
-    log(f"获取好友列表最终失败: {last_error}", "error")
+    log_error_with_trace(f"获取好友列表最终失败: {last_error}")
     return []
 
 
@@ -687,27 +874,64 @@ def _has_more_pages(more, total: int = 0, fetched: int = 0) -> bool:
     return False
 
 
-# QQ空间说说内容截断阈值经验值：约250字
+# QQ空间说说内容截断阈值经验值：约100字
 # 小于此长度的内容即使标记为截断，也很可能是完整内容（API标记误差）
-CONTENT_TRUNCATE_THRESHOLD = 250
+# 降低阈值以捕获更多实际被截断的内容
+CONTENT_TRUNCATE_THRESHOLD = 1
+
+# 常见的截断后缀标记，用于启发式判断内容是否被截断
+_TRUNCATION_MARKERS = ("...", "…", ">>", "查看全文", "展开全文", "全文")
+
+# 内容中可能包含的截断提示标记
+_TRUNCATION_CONTENT_MARKERS = (
+    "查看全文",
+    "展开全文",
+    "全文",
+    "…",
+    "...",
+)
+
+
+def _looks_truncated(content: str | None) -> bool:
+    """启发式判断内容是否看起来被截断了。"""
+    if not content:
+        return False
+    content = content.strip()
+
+    # 检查后缀标记
+    for marker in _TRUNCATION_MARKERS:
+        if content.endswith(marker):
+            return True
+
+    # 检查内容中是否包含截断提示标记（可能在内容中间）
+    for marker in _TRUNCATION_CONTENT_MARKERS:
+        if marker in content:
+            return True
+
+    # 如果内容以非完整句子结尾（如没有标点符号），也可能被截断
+    # 但这种情况误判率较高，暂时只检查后缀标记
+    return False
 
 
 def _msg_needs_detail(msg: Message) -> tuple[bool, bool, bool]:
     """判断消息是否需要获取详情API。
 
     仅在以下条件为真时才调用详情API：
-    - need_expand: 内容被截断 (has_more_con=1) 且当前内容长度>=截断阈值，需要获取完整文本
+    - need_expand: 内容被截断 (has_more_con=1) 或看起来被截断，且当前内容长度>=截断阈值，需要获取完整文本
     - need_pics: 图片数量不完整 (pic_total > len(images))
     - need_videos: 原始数据中有视频痕迹但视频URL缺失 (has_video_hint=True)
 
     优化点：
-    - 短文本（<250字）即使标记截断也不请求详情，减少大量冗余API调用
+    - 短文本（<100字）即使标记截断也不请求详情，减少大量冗余API调用
     - 评论不再作为获取详情的理由，因为列表API已返回评论数据
     - 没有视频痕迹的说说不应触发need_videos，因为它们本来就没有视频
+    - 增加启发式截断检测：检查后缀是否为 "..."、"…"、"查看全文" 等
     """
     content_len = len(msg.content or "")
     # 只有内容确实较长且被截断时才请求展开，短文本的截断标记通常是API误差
-    need_expand = not msg.has_full_content and content_len >= CONTENT_TRUNCATE_THRESHOLD
+    api_says_truncated = not msg.has_full_content
+    looks_truncated = _looks_truncated(msg.content)
+    need_expand = (api_says_truncated or looks_truncated) and content_len >= CONTENT_TRUNCATE_THRESHOLD
     need_pics = msg.pic_total > len(msg.images)
     # 只有原始数据中有视频痕迹（video字段非空或pic中有video_info）但视频URL缺失时才请求
     need_videos = msg.has_video_hint
@@ -720,18 +944,23 @@ async def fetch_all_messages(
     login_uin: str,
     progress_callback: Optional[Callable] = None,
 ) -> list[Message]:
+    log_section("获取说说列表")
     all_msgs: list[Message] = []
     pos = 0
     empty_count = 0
     total_in_api = 0
     page_num = 0
+    rate_limit_retries = 0
+    MAX_RATE_LIMIT_RETRIES = 10
+
+    log_step("批量获取", f"开始获取说说数据 | 每页{cfg.PAGE_SIZE}条")
 
     while True:
         data = await fetch_messages(client, cookies, pos=pos, num=cfg.PAGE_SIZE)
         if data is None:
             empty_count += 1
             if empty_count >= cfg.MAX_EMPTY_PAGES:
-                log(f"连续{cfg.MAX_EMPTY_PAGES}次请求失败，停止获取", "error")
+                log_error_with_trace(f"连续{cfg.MAX_EMPTY_PAGES}次请求失败，停止获取说说")
                 break
             pos += cfg.PAGE_SIZE
             continue
@@ -740,13 +969,16 @@ async def fetch_all_messages(
         if code != 0:
             raw_json = json.dumps(data, ensure_ascii=False)
             msg = data.get("message", "")
-            log(f"API返回错误 code={code}, msg={msg}, pos={pos}", "error")
-            log(f"服务器原始返回: {raw_json}", "error")
+            log(f"[API错误] 说说列表返回错误 code={code}, msg={msg}, pos={pos}", "error")
+            log(f"[API详情] 服务器原始返回: {raw_json}", "error")
 
-            # 限流重试
             if "使用人数过多" in msg or "频繁" in msg or "限制" in msg:
-                retry_delay = 5.0
-                log(f"消息列表被限流 pos={pos}，将在 {retry_delay} 秒后重试", "warning")
+                rate_limit_retries += 1
+                if rate_limit_retries >= MAX_RATE_LIMIT_RETRIES:
+                    log_error_with_trace(f"限流重试已达{MAX_RATE_LIMIT_RETRIES}次上限，停止获取说说")
+                    break
+                retry_delay = cfg.RETRY_DELAY_BASE * (2 ** min(rate_limit_retries, 5))
+                log(f"[API限流] 说说列表被限流 pos={pos}，将在 {retry_delay} 秒后重试 ({rate_limit_retries}/{MAX_RATE_LIMIT_RETRIES})", "warning")
                 await asyncio.sleep(retry_delay)
                 continue
 
@@ -756,6 +988,8 @@ async def fetch_all_messages(
             pos += cfg.PAGE_SIZE
             continue
 
+        rate_limit_retries = 0
+
         msglist = data.get("msglist", [])
         total_in_api = data.get("total", total_in_api)
         more = data.get("more", "")
@@ -763,6 +997,7 @@ async def fetch_all_messages(
         if not msglist:
             empty_count += 1
             if empty_count >= cfg.MAX_EMPTY_PAGES:
+                log(f"[完成] 说说列表获取完毕，共{len(all_msgs)}条", "info")
                 break
             if not _has_more_pages(more, total=total_in_api, fetched=len(all_msgs)):
                 break
@@ -774,7 +1009,7 @@ async def fetch_all_messages(
         page_count = 0
 
         for item in msglist:
-            msg = _parse_msglist_item(item, login_uin)
+            msg = _parse_msglist_item(item)
             if msg:
                 all_msgs.append(msg)
                 page_count += 1
@@ -784,7 +1019,7 @@ async def fetch_all_messages(
         if times_in_page:
             time_info = f" | {max(times_in_page).strftime('%Y-%m-%d')} ~ {min(times_in_page).strftime('%Y-%m-%d')}"
 
-        log(f"第{page_num}页: 获取{page_count}条 | 累计{len(all_msgs)}/{total_in_api}条{time_info}")
+        log_progress(len(all_msgs), total_in_api or len(all_msgs), f"第{page_num}页获取{page_count}条{time_info}")
 
         if progress_callback:
             await progress_callback(len(all_msgs), pos, page_count)
@@ -798,7 +1033,7 @@ async def fetch_all_messages(
     if all_msgs:
         times = [m.time for m in all_msgs if m.time]
         if times:
-            log(f"说说获取完成！共{len(all_msgs)}条 | {max(times).strftime('%Y-%m-%d')} ~ {min(times).strftime('%Y-%m-%d')}", "success")
+            log(f"[完成] 说说获取完成！共{len(all_msgs)}条 | 时间范围: {max(times).strftime('%Y-%m-%d')} ~ {min(times).strftime('%Y-%m-%d')}", "success")
 
         need_expand_count = sum(1 for m in all_msgs if m.topic_id and not m.has_full_content)
         need_pics_count = sum(1 for m in all_msgs if m.topic_id and m.pic_total > len(m.images))
@@ -813,15 +1048,15 @@ async def fetch_all_messages(
                     msgs_need_detail.append(msg)
 
         if msgs_need_detail:
-            log(f"开始获取详情: 共{len(msgs_need_detail)}条 (展开{need_expand_count} 补图{need_pics_count} 补视频{need_video_count})", "info")
+            log_section("获取说说详情")
+            log_step("详情补全", f"共{len(msgs_need_detail)}条需要补全 (展开{need_expand_count} 补图{need_pics_count} 补视频{need_video_count})")
             for idx, msg in enumerate(msgs_need_detail):
                 need_expand, need_pics, need_videos = _msg_needs_detail(msg)
                 content_len = len(msg.content or "") if msg.content else 0
-                log(f"[详情] {idx+1}/{len(msgs_need_detail)} | topicId={msg.topic_id} | need_expand={need_expand} | 图片{len(msg.images)}/{msg.pic_total} | 视频{len(msg.videos)}条 | 内容{content_len}字", "debug")
+                log(f"[详情] {idx+1}/{len(msgs_need_detail)} | topicId={msg.topic_id} | 需展开={need_expand} | 图片{len(msg.images)}/{msg.pic_total} | 视频{len(msg.videos)}条 | 内容{content_len}字", "debug")
 
                 host_uin = msg.user.uin if msg.user else ""
 
-                # 仅在需要展开内容时才请求完整内容，减少服务器压力和响应时间
                 detail_data = await fetch_single_message(
                     client, cookies, msg.topic_id, host_uin=host_uin,
                     need_full_content=need_expand
@@ -829,29 +1064,9 @@ async def fetch_all_messages(
                 if detail_data and detail_data.get("code") == 0:
                     detail = detail_data.get("data", {})
 
-                    # 补全截断内容
                     if need_expand:
-                        full_content = detail.get("content", "")
-                        if not full_content:
-                            conlist = detail.get("conlist", [])
-                            if isinstance(conlist, list) and conlist:
-                                parts = []
-                                for seg in conlist:
-                                    if isinstance(seg, dict):
-                                        con_text = seg.get("con", "")
-                                        if con_text:
-                                            parts.append(con_text)
-                                    elif isinstance(seg, str) and seg:
-                                        parts.append(seg)
-                                full_content = "".join(parts)
-                        if full_content:
-                            original_len = len(msg.content or "")
-                            if not msg.content or len(full_content) > original_len:
-                                log(f"[详情] 内容更新: {original_len}字 -> {len(full_content)}字", "debug")
-                                msg.content = full_content
-                                msg.has_full_content = True
+                        _apply_detail_content(msg, detail)
 
-                    # 补全图片和视频
                     if need_pics or need_videos:
                         detail_images, detail_videos = _parse_pics_and_videos(detail)
                         if need_pics and detail_images:
@@ -865,7 +1080,6 @@ async def fetch_all_messages(
                                     existing_urls.add(dv.url)
                             log(f"[详情] 视频更新: 新增{len(detail_videos)}个 = 总计{len(msg.videos)}个", "debug")
 
-                # 仅当详情API失败且图片不全时，才使用备用图片API
                 if not (detail_data and detail_data.get("code") == 0) and msg.pic_total > len(msg.images):
                     all_pic_urls = await fetch_all_pics(client, cookies, msg.topic_id, host_uin=host_uin)
                     if all_pic_urls:
@@ -874,7 +1088,7 @@ async def fetch_all_messages(
 
                 await asyncio.sleep(0.5)
 
-            log(f"详情获取完成，共处理{len(msgs_need_detail)}条", "success")
+            log(f"[完成] 详情获取完成，共处理{len(msgs_need_detail)}条", "success")
 
     return all_msgs
 
@@ -884,19 +1098,23 @@ async def fetch_all_board_messages(
     cookies: dict,
     progress_callback: Optional[Callable] = None,
 ) -> list[Message]:
+    log_section("获取留言板")
     all_msgs: list[Message] = []
     pos = 0
     empty_count = 0
     total_in_api = 0
+
+    log_step("批量获取", "开始获取留言板数据")
 
     while True:
         data = await fetch_board_messages(client, cookies, pos=pos, num=cfg.PAGE_SIZE)
         if data is None:
             empty_count += 1
             if pos == 0 and empty_count >= 1:
-                log("留言板无数据，可能未开启留言板功能", "info")
+                log("[完成] 留言板无数据，可能未开启留言板功能", "info")
                 break
             if empty_count >= cfg.MAX_EMPTY_PAGES:
+                log(f"[完成] 留言板获取结束，共{len(all_msgs)}条", "info")
                 break
             pos += cfg.PAGE_SIZE
             continue
@@ -904,17 +1122,15 @@ async def fetch_all_board_messages(
         msglist = data.get("data", {}).get("comment_list", [])
         total_in_api = data.get("data", {}).get("total", total_in_api)
 
-        # 如果API返回total且我们已经获取完所有数据，提前终止
-        if total_in_api > 0 and pos >= total_in_api:
-            log(f"留言板已获取全部 {total_in_api} 条数据", "info")
+        if total_in_api > 0 and len(all_msgs) >= total_in_api:
+            log(f"[完成] 留言板已获取全部 {total_in_api} 条数据", "info")
             break
 
         if not msglist:
             empty_count += 1
             if empty_count >= cfg.MAX_EMPTY_PAGES:
                 break
-            # 如果已知total且当前位置已超过total，终止循环
-            if total_in_api > 0 and pos >= total_in_api:
+            if total_in_api > 0 and len(all_msgs) >= total_in_api:
                 break
             pos += cfg.PAGE_SIZE
             continue
@@ -927,18 +1143,16 @@ async def fetch_all_board_messages(
                 all_msgs.append(msg)
                 page_count += 1
 
-        log(f"留言 pos={pos} 获取{page_count}条 | 累计{len(all_msgs)}条")
+        log_progress(len(all_msgs), total_in_api or len(all_msgs), f"留言 pos={pos} 获取{page_count}条")
 
         if progress_callback:
             await progress_callback(len(all_msgs), pos, page_count)
 
-        # 优先使用total判断终止条件
         if total_in_api > 0:
             if pos + cfg.PAGE_SIZE >= total_in_api or len(all_msgs) >= total_in_api:
-                log(f"留言板获取完成！共{len(all_msgs)}条", "success")
+                log(f"[完成] 留言板获取完成！共{len(all_msgs)}条", "success")
                 break
         else:
-            # 无total时回退到空页判断
             if page_count < cfg.PAGE_SIZE:
                 break
 

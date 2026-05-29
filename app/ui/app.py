@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import platform
-import re
 import subprocess
 import traceback
 from typing import Optional
@@ -11,9 +10,10 @@ import flet as ft
 import httpx
 
 import app.config as cfg
-from app.api.qzone import fetch_all_board_messages, fetch_all_messages, fetch_friends
+from app.api.qzone import _extract_uin
 from app.models import QzoneData
 from app.services.data_manager import classify_messages
+from app.services.incremental_downloader import IncrementalDownloader
 from app.ui.pages.dashboard import create_dashboard
 from app.ui.pages.friends import create_friends_page
 from app.ui.pages.local_files import LocalFilesPage
@@ -21,10 +21,11 @@ from app.ui.pages.login import LoginPage
 from app.ui.pages.messages import create_messages_page
 from app.ui.pages.pictures import create_pictures_page
 from app.ui.pages.settings import create_settings_page
-from app.ui.pages.welcome import create_welcome_page
+from app.ui.pages.welcome import WelcomePage
 from app.ui.theme import theme
 from app.utils.file_utils import create_user_dir, save_image, save_video
-from app.utils.logger import log, set_ui_refs
+from app.utils.image_cache import ImageCache
+from app.utils.logger import log, set_ui_refs, log_section, log_step, log_error_with_trace, log_progress, log_data_stats
 
 
 def _open_path(path: str):
@@ -63,8 +64,11 @@ class QzoneApp:
         self.content_area = ft.Container()
         self.sidebar = ft.Container()
         self.user_info_section = ft.Container()
+        self.cookies: dict = {}
+        self.welcome_page: Optional[WelcomePage] = None
 
     def build(self):
+        log_step("构建UI", "初始化页面配置")
         self.page.title = f"Qzone History v{cfg.VERSION}"
         self.page.bgcolor = theme.COLORS["background"]
         self.page.horizontal_alignment = ft.CrossAxisAlignment.START
@@ -113,7 +117,25 @@ class QzoneApp:
                 spacing=0,
             )
         )
-        log("应用启动完成", "success")
+        log("[启动] 应用界面构建完成", "success")
+        self.page.run_task(self._auto_show_login)
+
+    async def _auto_show_login(self):
+        total = 20.0
+        interval = 0.2
+        elapsed = 0.0
+        while elapsed < total:
+            if not self.welcome_page or self.welcome_page._cancelled:
+                return
+            remaining = total - elapsed
+            self.welcome_page.update_countdown(remaining, total)
+            await __import__('asyncio').sleep(interval)
+            elapsed += interval
+        if self.welcome_page and not self.welcome_page._cancelled:
+            if not self.qzone_data.now_login_user:
+                self.active_tab_data = "GetContent"
+                self._update_nav_active_state()
+                self._show_login()
 
     def _build_sidebar(self):
         self.user_info_section = self._build_user_info()
@@ -149,7 +171,7 @@ class QzoneApp:
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icons.SETTINGS_ROUNDED,
+                            ft.Icon(ft.Icons.SETTINGS_ROUNDED, size=17),
                             ft.Text("设置", size=13),
                         ],
                         spacing=10,
@@ -162,7 +184,7 @@ class QzoneApp:
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icons.LOGOUT_ROUNDED,
+                            ft.Icon(ft.Icons.LOGOUT_ROUNDED, size=17),
                             ft.Text("退出登录", size=13, color=theme.COLORS["error"]),
                         ],
                         spacing=10,
@@ -215,11 +237,11 @@ class QzoneApp:
                         width=40,
                         height=40,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                     ),
                     width=42,
                     height=42,
-                    border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                 bgcolor=theme.COLORS["surface"],
                 alignment=ft.Alignment.CENTER,
                 border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -233,7 +255,7 @@ class QzoneApp:
                 ),
                 width=42,
                 height=42,
-                border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
                 border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -268,19 +290,23 @@ class QzoneApp:
         )
 
     def _build_content_area(self):
+        self.welcome_page = WelcomePage(
+            self.page,
+            on_jump_to_login=self._on_jump_to_login,
+        )
         self.content_area = ft.Container(
-            content=create_welcome_page(),
+            content=self.welcome_page.build(),
             expand=True,
             bgcolor=theme.COLORS["background"],
             padding=ft.Padding(left=32, top=28, right=32, bottom=28),
         )
 
-    async def _async_show_login(self):
-        self.page.update()
+    def _on_jump_to_login(self):
+        if self.welcome_page:
+            self.welcome_page.cancel()
+        self.active_tab_data = "GetContent"
+        self._update_nav_active_state()
         self._show_login()
-
-    def _toggle_theme(self, e=None):
-        pass
 
     def _rebuild(self, new_mode: str | None = None):
         self.page.controls.clear()
@@ -303,7 +329,7 @@ class QzoneApp:
                         width=40,
                         height=40,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                     )
                 if isinstance(info_col, ft.Column) and len(info_col.controls) >= 2:
                     info_col.controls[0] = ft.Text(
@@ -338,7 +364,7 @@ class QzoneApp:
         if not self.qzone_data.now_login_user:
             log("请先登录后再查看此页面", "warning")
             self.content_area.content = theme.empty_state(
-                ft.Icons.LOGIN_ROUNDED,
+                ft.Icon(ft.Icons.LOGIN_ROUNDED),
                 "请先登录",
                 "点击左侧「获取内容」进行登录",
             )
@@ -376,41 +402,90 @@ class QzoneApp:
         self.page.run_task(self.login_page.load_qr)
 
     async def _on_login_success(self, cookies):
+        log_section("登录成功 - 开始获取数据")
         try:
-            log("正在获取数据...", "info")
+            self.cookies = cookies
+            log_step("数据获取", "开始获取QQ空间数据")
+            if self.login_page:
+                self.login_page.show_progress("正在初始化增量同步...")
+
+            login_uin = _extract_uin(cookies)
+
+            # 确保用户目录存在
+            if self.qzone_data.now_login_user:
+                self.qzone_data.save_path = create_user_dir(self.qzone_data.now_login_user.uin)
+                if self.qzone_data.save_path:
+                    ImageCache.set_user_cache_dir(self.qzone_data.save_path)
+
+            # 初始化增量下载器
+            downloader = None
+            if self.qzone_data.save_path:
+                downloader = IncrementalDownloader(self.qzone_data.save_path, login_uin)
+                stats = downloader.get_stats()
+                if stats.get("data_file", {}).get("exists"):
+                    log(f"[增量] 检测到本地缓存，上次同步: {stats.get('last_sync_time', '未知')}", "info")
+                else:
+                    log("[增量] 首次运行，将执行全量同步", "info")
+
             if self.login_page:
                 self.login_page.show_progress("正在获取说说数据...")
 
-            login_uin = re.sub(r"^o0*", "", cookies.get("uin", ""))
-            user_says = await fetch_all_messages(self.client, cookies, login_uin)
+            log_data_stats(login_uin=login_uin, 数据类型="说说")
+            if downloader:
+                user_says = await downloader.sync_messages(self.client, cookies, login_uin)
+            else:
+                from app.api.qzone import fetch_all_messages
+                user_says = await fetch_all_messages(self.client, cookies, login_uin)
+            log_data_stats(说说数量=len(user_says))
             if self.login_page:
                 self.login_page.update_progress(0.3, "正在获取留言数据...")
 
-            leaves = await fetch_all_board_messages(self.client, cookies)
+            log_step("数据获取", "开始获取留言板数据")
+            if downloader:
+                leaves = await downloader.sync_board_messages(self.client, cookies)
+            else:
+                from app.api.qzone import fetch_all_board_messages
+                leaves = await fetch_all_board_messages(self.client, cookies)
+            log_data_stats(留言数量=len(leaves))
             if self.login_page:
                 self.login_page.update_progress(0.5, "正在获取好友数据...")
 
-            friends = await fetch_friends(self.client, cookies)
+            log_step("数据获取", "开始获取好友列表")
+            if downloader:
+                friends = await downloader.sync_friends(self.client, cookies)
+            else:
+                from app.api.qzone import fetch_friends
+                friends = await fetch_friends(self.client, cookies)
+            log_data_stats(好友数量=len(friends))
             if self.login_page:
                 self.login_page.update_progress(0.7, "正在处理数据...")
 
             self.qzone_data.messages = user_says + leaves
             self.qzone_data.friends = friends
 
-            if self.qzone_data.now_login_user:
-                self.qzone_data.save_path = create_user_dir(self.qzone_data.now_login_user.uin)
+            # 保存完整数据到本地
+            if downloader:
+                downloader.save_full_data(self.qzone_data)
+                log("[增量] 数据已持久化到本地", "info")
+
+            if self.qzone_data.save_path:
+                log_step("文件系统", f"用户目录: {self.qzone_data.save_path}")
             self._update_user_info()
 
+            log_step("数据处理", "开始分类消息")
             classify_messages(self.qzone_data)
             if self.login_page:
                 self.login_page.update_progress(0.9, "正在生成仪表盘...")
 
-            self.content_area.content = create_dashboard(self.qzone_data, on_open_dir=self._open_user_dir)
+            self.content_area.content = create_dashboard(
+                self.qzone_data,
+                on_open_dir=self._open_user_dir,
+                on_download_details=self._show_detail_download_page,
+            )
             self.content_area.update()
-            log("数据获取完成", "success")
+            log("[完成] 数据获取与处理全部完成", "success")
         except Exception as ex:
-            log(f"获取数据失败: {ex}", "error")
-            log(f"错误详情:\n{traceback.format_exc()}", "error")
+            log_error_with_trace(f"获取数据失败: {ex}", ex)
 
     def _show_messages(self, title: str, messages: list):
         self.content_area.content = create_messages_page(
@@ -436,6 +511,7 @@ class QzoneApp:
             self.page,
             self.qzone_data,
             on_save_image=self._save_image,
+            http_client=self.client,
         )
         self.content_area.update()
 
@@ -445,14 +521,26 @@ class QzoneApp:
         self.content_area.update()
 
     def _show_settings(self):
-        self.content_area.content = create_settings_page(self.page, self._toggle_theme)
+        self.content_area.content = create_settings_page(self.page)
+        self.content_area.update()
+
+    def _show_detail_download_page(self, e=None):
+        from app.ui.pages.detail_download import create_detail_download_page
+        self.content_area.content = create_detail_download_page(
+            self.page,
+            self.qzone_data,
+            self.client,
+            self.cookies,
+        )
         self.content_area.update()
 
     def _logout(self):
+        log_section("退出登录")
         self.qzone_data = QzoneData()
+        self.cookies = {}
         self.active_tab_data = "GetContent"
         self._rebuild()
-        log("已退出登录", "info")
+        log("[完成] 已退出登录并清理数据", "info")
 
     def _open_user_dir(self, e):
         if self.qzone_data.save_path and os.path.exists(self.qzone_data.save_path):
@@ -460,20 +548,22 @@ class QzoneApp:
 
     def _save_image(self, url: str, time_str: str):
         if not self.qzone_data.save_path:
-            log("未设置保存路径", "error")
+            log("[错误] 未设置保存路径，无法保存图片", "error")
             return
         try:
+            log_step("文件保存", f"开始保存图片 | 时间: {time_str}")
             self.page.run_task(save_image, self.client, url, time_str, self.qzone_data.save_path)
-            log(f"图片保存中...", "info")
+            log("[文件] 图片保存任务已提交", "info")
         except Exception as ex:
-            log(f"保存图片失败: {ex}", "error")
+            log_error_with_trace(f"保存图片失败: {ex}", ex)
 
     def _save_video(self, url: str, filename: str):
         if not self.qzone_data.save_path:
-            log("未设置保存路径", "error")
+            log("[错误] 未设置保存路径，无法保存视频", "error")
             return
         try:
+            log_step("文件保存", f"开始保存视频 | 文件名: {filename}")
             self.page.run_task(save_video, self.client, url, filename, self.qzone_data.save_path)
-            log(f"视频保存中...", "info")
+            log("[文件] 视频保存任务已提交", "info")
         except Exception as ex:
-            log(f"保存视频失败: {ex}", "error")
+            log_error_with_trace(f"保存视频失败: {ex}", ex)

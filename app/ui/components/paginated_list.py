@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import traceback
+import re
 from typing import Callable, Optional
 
 import flet as ft
@@ -10,7 +11,46 @@ from app.models import Message, QzoneData, User, Video
 from app.services.exporter import ExportService
 from app.ui.theme import theme
 from app.utils.clipboard import copy_to_clipboard
+from app.utils.image_cache import ImageCache
 from app.utils.logger import log
+
+
+_QZONE_EMOJI_PATTERN = re.compile(r"\[em\](e?\d+)\[/em\]")
+_QZONE_EMOJI_FALLBACKS = {
+    "e400856": "🥲",
+    "e100": "😊",
+    "e101": "😢",
+    "e102": "😆",
+    "e103": "😳",
+    "e104": "😱",
+    "e105": "😎",
+    "e106": "😴",
+    "e107": "😡",
+    "e108": "😜",
+}
+
+
+def _format_display_text(text: str | None) -> str:
+    if not text:
+        return ""
+
+    def _replace_emoji(match: re.Match) -> str:
+        code = match.group(1)
+        return _QZONE_EMOJI_FALLBACKS.get(code, " [表情] ")
+
+    text = _QZONE_EMOJI_PATTERN.sub(_replace_emoji, text)
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _selectable_body_text(text: str | None, size: int = 14, color: str | None = None, expand: bool = False) -> ft.Text:
+    return ft.Text(
+        _format_display_text(text),
+        size=size,
+        color=color or theme.COLORS["text_primary"],
+        selectable=True,
+        expand=expand,
+        no_wrap=False,
+    )
 
 
 class PaginatedList(ft.Column):
@@ -34,6 +74,8 @@ class PaginatedList(ft.Column):
         self.on_save_image = on_save_image
         self.on_save_video = on_save_video
         self.http_client = http_client
+        if http_client:
+            ImageCache.set_client(http_client)
 
         self.content_area = ft.Column(spacing=8, expand=True, scroll=ft.ScrollMode.AUTO)
         self.page_info = ft.Text(size=12, color=theme.COLORS["text_secondary"])
@@ -43,7 +85,7 @@ class PaginatedList(ft.Column):
             height=32,
             text_size=12,
             text_align=ft.TextAlign.CENTER,
-            border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
             border_color=theme.COLORS["border_strong"],
             focused_border_color=theme.COLORS["blue"],
             bgcolor=theme.COLORS["surface"],
@@ -195,14 +237,27 @@ class PaginatedList(ft.Column):
 
     def _build_user_card(self, user: User) -> ft.Container:
         try:
+            avatar_img = ft.Image(
+                src=user.avatar_url,
+                fit=ft.BoxFit.COVER,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                error_content=ft.Container(
+                    content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=20, color=theme.COLORS["text_muted"]),
+                    width=40,
+                    height=40,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=theme.COLORS["background"],
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                ),
+            )
             return ft.Container(
                 content=ft.Row(
                     controls=[
                         ft.Container(
-                            content=ft.Image(src=user.avatar_url, fit=ft.BoxFit.COVER, border_radius=ft.border_radius.all(theme.RADIUS["pill"])),
+                            content=avatar_img,
                             width=40,
                             height=40,
-                            border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                             bgcolor=theme.COLORS["background"],
                             alignment=ft.Alignment.CENTER,
                             border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -248,12 +303,25 @@ class PaginatedList(ft.Column):
     def _build_message_card_impl(self, msg: Message) -> ft.Container:
         avatar_col = []
         if msg.user:
-            avatar_col.append(
-                ft.Container(
-                    content=ft.Image(src=msg.user.avatar_url, fit=ft.BoxFit.COVER, border_radius=ft.border_radius.all(theme.RADIUS["pill"])),
+            avatar_img = ft.Image(
+                src=msg.user.avatar_url,
+                fit=ft.BoxFit.COVER,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                error_content=ft.Container(
+                    content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=16, color=theme.COLORS["text_muted"]),
                     width=34,
                     height=34,
-                    border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=theme.COLORS["background"],
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                ),
+            )
+            avatar_col.append(
+                ft.Container(
+                    content=avatar_img,
+                    width=34,
+                    height=34,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                     bgcolor=theme.COLORS["background"],
                     alignment=ft.Alignment.CENTER,
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -269,14 +337,16 @@ class PaginatedList(ft.Column):
                 ],
                 spacing=6,
             ),
-            ft.Text(msg.content or "", size=14, color=theme.COLORS["text_primary"], selectable=True),
+            _selectable_body_text(msg.content, size=14, color=theme.COLORS["text_primary"]),
         ]
 
         if msg.images:
             img_controls = []
+            valid_img_count = 0
             for img_url in msg.images:
-                if not img_url or "http" not in img_url:
+                if not img_url or not (img_url.startswith("http://") or img_url.startswith("https://")):
                     continue
+                valid_img_count += 1
 
                 def _show_img(_, url=img_url):
                     dlg = ft.AlertDialog(
@@ -286,13 +356,67 @@ class PaginatedList(ft.Column):
                     )
                     self.page.show_dialog(dlg)
 
-                img_menu = ft.PopupMenuButton(
-                    content=ft.Container(
-                        content=ft.Image(src=img_url, fit=ft.BoxFit.COVER, width=110, height=110, border_radius=ft.border_radius.all(theme.RADIUS["sm"])),
-                        border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
-                        border=ft.Border.all(1, theme.COLORS["border_strong"]),
-                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                status_badge = ft.Container(
+                    content=ft.Text("", size=9, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                    bgcolor=ft.Colors.TRANSPARENT,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                    padding=ft.Padding(left=4, right=4, top=2, bottom=2),
+                    visible=False,
+                    alignment=ft.Alignment.TOP_RIGHT,
+                )
+
+                img_widget = ft.Image(
+                    src=img_url,
+                    fit=ft.BoxFit.COVER,
+                    width=110,
+                    height=110,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                    error_content=ft.Stack(
+                        controls=[
+                            ft.Container(
+                                content=ft.Icon(ft.Icons.BROKEN_IMAGE_ROUNDED, size=32, color=theme.COLORS["text_muted"]),
+                                width=110,
+                                height=110,
+                                alignment=ft.Alignment.CENTER,
+                                bgcolor=theme.COLORS["surface"],
+                                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            ),
+                            ft.Container(
+                                content=ft.Text("显示失败", size=9, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                                bgcolor=theme.COLORS["warning"],
+                                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                                padding=ft.Padding(left=4, right=4, top=2, bottom=2),
+                                alignment=ft.Alignment.TOP_RIGHT,
+                                margin=ft.Margin(top=4, right=4, left=0, bottom=0),
+                            ),
+                        ],
+                        width=110,
+                        height=110,
                     ),
+                )
+
+                img_stack = ft.Stack(
+                    controls=[
+                        ft.Container(
+                            content=img_widget,
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            border=ft.Border.all(1, theme.COLORS["border_strong"]),
+                            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                            width=110,
+                            height=110,
+                        ),
+                        ft.Container(
+                            content=status_badge,
+                            alignment=ft.Alignment.TOP_RIGHT,
+                            padding=ft.Padding(top=4, right=4, left=0, bottom=0),
+                        ),
+                    ],
+                    width=110,
+                    height=110,
+                )
+
+                img_menu = ft.PopupMenuButton(
+                    content=img_stack,
                     items=[
                         ft.PopupMenuItem(content=ft.Text("复制链接", size=13), on_click=lambda _, url=img_url: copy_to_clipboard(url)),
                         ft.PopupMenuItem(
@@ -307,6 +431,22 @@ class PaginatedList(ft.Column):
                 )
                 img_controls.append(img_menu)
 
+                if self.http_client:
+                    async def _load_cached_image(url=img_url, widget=img_widget, badge=status_badge):
+                        try:
+                            result = await ImageCache.get_image_path(url)
+                            if result.is_cached and widget.page:
+                                widget.src = result.path
+                                widget.update()
+                            elif not result.download_success and badge.page:
+                                badge.content.value = "下载失败"
+                                badge.bgcolor = theme.COLORS["error"]
+                                badge.visible = True
+                                badge.update()
+                        except Exception:
+                            pass
+                    self.page.run_task(_load_cached_image, img_url, img_widget, status_badge)
+
             if img_controls:
                 img_row = ft.Row(
                     controls=img_controls,
@@ -314,9 +454,9 @@ class PaginatedList(ft.Column):
                     wrap=True,
                 )
                 col_controls.append(img_row)
-                if len(msg.images) > 9:
+                if valid_img_count > 9:
                     col_controls.append(
-                        ft.Text(f"共 {len(msg.images)} 张图片", size=11, color=theme.COLORS["text_muted"]),
+                        ft.Text(f"共 {valid_img_count} 张图片", size=11, color=theme.COLORS["text_muted"]),
                     )
 
         if msg.videos:
@@ -327,7 +467,7 @@ class PaginatedList(ft.Column):
                 vid_cover = video.cover if isinstance(video, Video) and video.cover else ""
                 vid_duration = video.duration if isinstance(video, Video) and video.duration else 0
 
-                if not vid_url or "http" not in vid_url:
+                if not vid_url or not (vid_url.startswith("http://") or vid_url.startswith("https://")):
                     continue
 
                 def _open_video(_, url=vid_url):
@@ -345,7 +485,21 @@ class PaginatedList(ft.Column):
                 if vid_cover:
                     video_content_controls.append(
                         ft.Container(
-                            content=ft.Image(src=vid_cover, fit=ft.BoxFit.COVER, width=110, height=110, border_radius=ft.border_radius.all(theme.RADIUS["sm"])),
+                            content=ft.Image(
+                                src=vid_cover,
+                                fit=ft.BoxFit.COVER,
+                                width=110,
+                                height=110,
+                                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                                error_content=ft.Container(
+                                    content=ft.Icon(ft.Icons.SLOW_MOTION_VIDEO_ROUNDED, size=48, color=theme.COLORS["text_muted"]),
+                                    width=110,
+                                    height=110,
+                                    alignment=ft.Alignment.CENTER,
+                                    bgcolor=theme.COLORS["surface"],
+                                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                                ),
+                            ),
                             width=110,
                             height=110,
                             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
@@ -354,8 +508,12 @@ class PaginatedList(ft.Column):
                 else:
                     video_content_controls.append(
                         ft.Container(
-                            content=ft.Icon(ft.Icons.SLOW_MOTION_VIDEO_ROUNDED, size=110, color=theme.COLORS["text_muted"]),
+                            content=ft.Icon(ft.Icons.SLOW_MOTION_VIDEO_ROUNDED, size=48, color=theme.COLORS["text_muted"]),
+                            width=110,
+                            height=110,
                             alignment=ft.Alignment.CENTER,
+                            bgcolor=theme.COLORS["surface"],
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                         )
                     )
 
@@ -390,7 +548,7 @@ class PaginatedList(ft.Column):
                             width=110,
                             height=110,
                         ),
-                        border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                         border=ft.Border.all(1, theme.COLORS["border_strong"]),
                         bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["text"]),
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
@@ -426,59 +584,226 @@ class PaginatedList(ft.Column):
             **theme.block_card(),
         )
 
+    def _build_comment_images(self, comment) -> list:
+        """构建评论中的图片控件列表。"""
+        if not comment.images:
+            return []
+
+        img_controls = []
+        for img_url in comment.images:
+            if not img_url or not (img_url.startswith("http://") or img_url.startswith("https://")):
+                continue
+
+            def _show_img(_, url=img_url):
+                dlg = ft.AlertDialog(
+                    modal=False,
+                    title=ft.Text("查看大图"),
+                    content=ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT),
+                )
+                self.page.show_dialog(dlg)
+
+            status_badge = ft.Container(
+                content=ft.Text("", size=8, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                bgcolor=ft.Colors.TRANSPARENT,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                padding=ft.Padding(left=3, right=3, top=1, bottom=1),
+                visible=False,
+                alignment=ft.Alignment.TOP_RIGHT,
+            )
+
+            img_widget = ft.Image(
+                src=img_url,
+                fit=ft.BoxFit.COVER,
+                width=60,
+                height=60,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                error_content=ft.Stack(
+                    controls=[
+                        ft.Container(
+                            content=ft.Icon(ft.Icons.BROKEN_IMAGE_ROUNDED, size=20, color=theme.COLORS["text_muted"]),
+                            width=60,
+                            height=60,
+                            alignment=ft.Alignment.CENTER,
+                            bgcolor=theme.COLORS["surface"],
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                        ),
+                        ft.Container(
+                            content=ft.Text("显示失败", size=8, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                            bgcolor=theme.COLORS["warning"],
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            padding=ft.Padding(left=3, right=3, top=1, bottom=1),
+                            alignment=ft.Alignment.TOP_RIGHT,
+                            margin=ft.Margin(top=2, right=2, left=0, bottom=0),
+                        ),
+                    ],
+                    width=60,
+                    height=60,
+                ),
+            )
+
+            img_stack = ft.Stack(
+                controls=[
+                    ft.Container(
+                        content=img_widget,
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                        border=ft.Border.all(1, theme.COLORS["border_strong"]),
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        width=60,
+                        height=60,
+                    ),
+                    ft.Container(
+                        content=status_badge,
+                        alignment=ft.Alignment.TOP_RIGHT,
+                        padding=ft.Padding(top=2, right=2, left=0, bottom=0),
+                    ),
+                ],
+                width=60,
+                height=60,
+            )
+
+            img_menu = ft.PopupMenuButton(
+                content=img_stack,
+                items=[
+                    ft.PopupMenuItem(content=ft.Text("复制链接", size=12), on_click=lambda _, url=img_url: copy_to_clipboard(url)),
+                    ft.PopupMenuItem(content=ft.Text("查看大图", size=12), on_click=_show_img),
+                ],
+                tooltip="图片操作",
+            )
+            img_controls.append(img_menu)
+
+            if self.http_client:
+                async def _load_cached_image(url=img_url, widget=img_widget, badge=status_badge):
+                    try:
+                        result = await ImageCache.get_image_path(url)
+                        if result.is_cached and widget.page:
+                            widget.src = result.path
+                            widget.update()
+                        elif not result.download_success and badge.page:
+                            badge.content.value = "下载失败"
+                            badge.bgcolor = theme.COLORS["error"]
+                            badge.visible = True
+                            badge.update()
+                    except Exception:
+                        pass
+                self.page.run_task(_load_cached_image, img_url, img_widget, status_badge)
+
+        return img_controls
+
     def _build_comment_tree(self, comments: list) -> list:
         controls = []
 
         for c in comments:
-            if not c.content:
+            if not c.content and not c.images:
                 continue
 
-            comment_col = ft.Column(
-                controls=[
+            comment_controls: list = []
+
+            if c.content:
+                comment_controls.append(
                     ft.Row(
                         controls=[
                             ft.Icon(ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, size=12, color=theme.COLORS["blue"]),
-                            ft.Text(c.display_text(), size=13, color=theme.COLORS["blue"], weight=ft.FontWeight.W_400, selectable=True),
+                            _selectable_body_text(c.display_text(), size=13, color=theme.COLORS["blue"], expand=True),
                         ],
                         spacing=5,
                     ),
-                ],
+                )
+
+            # 添加评论图片
+            comment_images = self._build_comment_images(c)
+            if comment_images:
+                comment_controls.append(
+                    ft.Row(
+                        controls=comment_images,
+                        spacing=4,
+                        wrap=True,
+                    ),
+                )
+
+            comment_col = ft.Column(
+                controls=comment_controls,
                 spacing=2,
             )
 
             if c.children:
                 for child in c.children:
-                    if not child.content:
+                    if not child.content and not child.images:
                         continue
-                    comment_col.controls.append(
-                        ft.Container(
-                            content=ft.Row(
+
+                    child_controls: list = []
+
+                    if child.content:
+                        child_controls.append(
+                            ft.Row(
                                 controls=[
                                     ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT_ROUNDED, size=11, color=theme.COLORS["purple"]),
-                                    ft.Text(child.display_text(), size=12, color=theme.COLORS["purple"], weight=ft.FontWeight.W_400, selectable=True),
+                                    _selectable_body_text(child.display_text(), size=12, color=theme.COLORS["purple"], expand=True),
                                 ],
                                 spacing=4,
                             ),
-                            margin=ft.Margin(top=2, left=16, right=0, bottom=0),
                         )
-                    )
+
+                    # 添加子评论图片
+                    child_images = self._build_comment_images(child)
+                    if child_images:
+                        child_controls.append(
+                            ft.Container(
+                                content=ft.Row(
+                                    controls=child_images,
+                                    spacing=4,
+                                    wrap=True,
+                                ),
+                                margin=ft.Margin(top=2, left=16, right=0, bottom=0),
+                            ),
+                        )
+
+                    if child_controls:
+                        comment_col.controls.append(
+                            ft.Container(
+                                content=ft.Column(controls=child_controls, spacing=2),
+                                margin=ft.Margin(top=2, left=16, right=0, bottom=0),
+                            )
+                        )
 
                     if child.children:
                         for grandchild in child.children:
-                            if not grandchild.content:
+                            if not grandchild.content and not grandchild.images:
                                 continue
-                            comment_col.controls.append(
-                                ft.Container(
-                                    content=ft.Row(
+
+                            grandchild_controls: list = []
+
+                            if grandchild.content:
+                                grandchild_controls.append(
+                                    ft.Row(
                                         controls=[
                                             ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT_ROUNDED, size=10, color=theme.COLORS["text_muted"]),
-                                            ft.Text(grandchild.display_text(), size=12, color=theme.COLORS["text_muted"], weight=ft.FontWeight.W_400, selectable=True),
+                                            _selectable_body_text(grandchild.display_text(), size=12, color=theme.COLORS["text_muted"], expand=True),
                                         ],
                                         spacing=4,
                                     ),
-                                    margin=ft.Margin(top=2, left=32, right=0, bottom=0),
                                 )
-                            )
+
+                            # 添加孙评论图片
+                            grandchild_images = self._build_comment_images(grandchild)
+                            if grandchild_images:
+                                grandchild_controls.append(
+                                    ft.Container(
+                                        content=ft.Row(
+                                            controls=grandchild_images,
+                                            spacing=4,
+                                            wrap=True,
+                                        ),
+                                        margin=ft.Margin(top=2, left=32, right=0, bottom=0),
+                                    ),
+                                )
+
+                            if grandchild_controls:
+                                comment_col.controls.append(
+                                    ft.Container(
+                                        content=ft.Column(controls=grandchild_controls, spacing=2),
+                                        margin=ft.Margin(top=2, left=32, right=0, bottom=0),
+                                    )
+                                )
 
             controls.append(
                 ft.Container(

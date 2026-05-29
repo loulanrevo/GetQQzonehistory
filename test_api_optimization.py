@@ -15,7 +15,7 @@ from app.models import Message, User
 
 
 def test_short_text_truncated():
-    """测试: 短文本(<250字)即使标记截断也不应请求详情"""
+    """测试: 短文本(<100字)即使标记截断也不应请求详情"""
     msg = Message(
         user=User(uin="123", username="test"),
         content="这是一条很短的测试内容",
@@ -31,8 +31,8 @@ def test_short_text_truncated():
 
 
 def test_long_text_truncated():
-    """测试: 长文本(>=250字)且标记截断时应请求详情"""
-    long_content = "这是一条很长的测试内容。" * 50  # 约250+字
+    """测试: 长文本(>=100字)且标记截断时应请求详情"""
+    long_content = "这是一条很长的测试内容。" * 20  # 约100+字
     msg = Message(
         user=User(uin="123", username="test"),
         content=long_content,
@@ -118,11 +118,11 @@ def test_pic_total_zero_no_videos():
 
 
 def test_threshold_boundary():
-    """测试: 边界值测试 - 刚好250字"""
-    # 构造刚好250字的内容
+    """测试: 边界值测试 - 刚好100字"""
+    # 构造刚好100字的内容
     base = "一二三四五六七八九"  # 9字
-    content = base * 27 + "一二三四五六七"  # 243 + 7 = 250字
-    assert len(content) == 250, f"内容长度应为250，实际为{len(content)}"
+    content = base * 11 + "一"  # 99 + 1 = 100字
+    assert len(content) == 100, f"内容长度应为100，实际为{len(content)}"
 
     msg = Message(
         user=User(uin="123", username="test"),
@@ -132,9 +132,9 @@ def test_threshold_boundary():
         pic_total=0,
     )
     need_expand, _, _ = _msg_needs_detail(msg)
-    assert need_expand, f"250字长文本应触发展开"
+    assert need_expand, f"100字长文本应触发展开"
 
-    # 249字不应触发
+    # 99字不应触发
     msg2 = Message(
         user=User(uin="123", username="test"),
         content=content[:-1],
@@ -142,10 +142,10 @@ def test_threshold_boundary():
         topic_id="test8",
         pic_total=0,
     )
-    assert len(msg2.content) == 249
+    assert len(msg2.content) == 99
     need_expand2, _, _ = _msg_needs_detail(msg2)
-    assert not need_expand2, f"249字短文本不应触发展开"
-    print("✅ 测试通过: 边界值(250字)测试正确")
+    assert not need_expand2, f"99字短文本不应触发展开"
+    print("✅ 测试通过: 边界值(100字)测试正确")
 
 
 def run_all_tests():

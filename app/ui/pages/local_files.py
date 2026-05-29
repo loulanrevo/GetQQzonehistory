@@ -54,7 +54,7 @@ class LocalFilesPage:
                 content=self._status_text,
                 visible=False,
                 padding=ft.Padding(left=12, right=12, top=8, bottom=8),
-                border_radius=ft.border_radius.all(theme.RADIUS["md"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                 bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["blue"]),
             ),
             self._progress_bar,
@@ -127,7 +127,7 @@ class LocalFilesPage:
             card = ft.Container(
                 content=content_row,
                 padding=ft.Padding(left=12, right=12, top=8, bottom=8),
-                border_radius=ft.border_radius.all(theme.RADIUS["md"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                 bgcolor=card_bgcolor,
                 border=ft.Border.all(1, border_color),
                 animate=ft.Animation(duration=200, curve=ft.AnimationCurve.EASE_OUT),
@@ -206,7 +206,7 @@ class LocalFilesPage:
                     spacing=6,
                 ),
                 padding=ft.Padding(left=12, right=12, top=6, bottom=6),
-                border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["teal"]),
             )
             msg_cards.insert(0, existing_info)
@@ -275,7 +275,7 @@ class LocalFilesPage:
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
                             padding=ft.Padding(left=12, right=8, top=8, bottom=8),
-                            border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                             bgcolor=theme.COLORS["background"],
                         )
                     )

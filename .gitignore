@@ -24,7 +24,7 @@ example/
 *.manifest
 *.spec
 
-# 本地数据文件
+# 本地数据文件（个人隐私数据）
 data/
 downloads/
 output/
@@ -39,3 +39,57 @@ temp/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# 测试文件
+test_*.py
+*_test.py
+
+# 数据库文件
+*.db
+*.sqlite
+*.sqlite3
+
+# 配置文件（可能包含敏感信息）
+config.local.py
+settings.local.py
+*.local.yml
+*.local.yaml
+*.local.json
+
+# 密钥和证书
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# 导出的个人数据
+*.csv
+*.xlsx
+*.xls
+*.md
+!README.md
+!CHANGELOG.md
+
+# 图片和视频（可能包含个人照片）
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.webp
+*.mp4
+*.avi
+*.mov
+
+# 备份文件
+*.bak
+*.backup
+*.old
+*.orig
+
+# 会话和缓存
+*.session
+*.cache
+sessions/
+cache/

@@ -5,7 +5,7 @@ import flet as ft
 from app.ui.theme import theme
 
 
-def create_settings_page(page: ft.Page, on_toggle_theme) -> ft.Column:
+def create_settings_page(page: ft.Page) -> ft.Column:
     appearance_section = ft.Container(
         content=ft.Column(
             controls=[
@@ -128,7 +128,7 @@ def _build_settings_row(
                     content=ft.Icon(icon, size=18, color=theme.COLORS["text"]),
                     width=34,
                     height=34,
-                    border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     bgcolor=theme.COLORS["hover"],
                     alignment=ft.Alignment.CENTER,
                 ),
@@ -153,7 +153,7 @@ def _color_dot(color: str) -> ft.Container:
     return ft.Container(
         width=18,
         height=18,
-        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
         bgcolor=color,
         border=ft.Border.all(1, theme.COLORS["border_strong"]),
     )

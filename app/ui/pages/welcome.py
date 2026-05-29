@@ -6,36 +6,126 @@ import app.config as cfg
 from app.ui.theme import theme
 
 
-def create_welcome_page() -> ft.Column:
-    return ft.Column(
-        controls=[
-            ft.Container(height=40),
-            ft.Container(
-                content=ft.Column(
-                    controls=[
-                        _build_header(),
-                        ft.Container(height=28),
-                        _build_steps_section(),
-                        ft.Container(height=16),
-                        _build_features_section(),
-                        ft.Container(height=32),
-                        _build_footer(),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=0,
-                ),
-                padding=ft.Padding(left=44, right=44, top=36, bottom=36),
-                width=500,
-                bgcolor=theme.COLORS["surface"],
-                border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
-                border=ft.Border.all(1, theme.COLORS["border_strong"]),
+class WelcomePage:
+    def __init__(self, page: ft.Page, on_jump_to_login=None):
+        self.page = page
+        self.on_jump_to_login = on_jump_to_login
+        self.countdown_text = ft.Text(
+            "20 秒后将自动跳转至扫码登录",
+            size=13,
+            color=theme.COLORS["text_secondary"],
+            weight=ft.FontWeight.W_500,
+        )
+        self.progress_bar = ft.ProgressBar(
+            value=1.0,
+            width=360,
+            height=4,
+            color=theme.COLORS["text"],
+            bgcolor=theme.COLORS["hover"],
+            border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+        )
+        self.jump_btn = ft.Button(
+            content=ft.Row(
+                [
+                    ft.Icon(ft.Icons.LOGIN_ROUNDED, size=14),
+                    ft.Text("立即登录", size=13, weight=ft.FontWeight.W_500),
+                ],
+                spacing=6,
             ),
-        ],
-        alignment=ft.MainAxisAlignment.CENTER,
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        expand=True,
-    )
+            on_click=self._on_jump_click,
+            **theme.button_primary(),
+        )
+        self._cancelled = False
+
+    def build(self) -> ft.Column:
+        return ft.Column(
+            controls=[
+                ft.Container(height=40),
+                ft.Container(
+                    content=ft.Column(
+                        controls=[
+                            _build_header(),
+                            ft.Container(height=28),
+                            _build_steps_section(),
+                            ft.Container(height=16),
+                            _build_features_section(),
+                            ft.Container(height=24),
+                            self._build_countdown_section(),
+                            ft.Container(height=16),
+                            _build_footer(),
+                        ],
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=0,
+                    ),
+                    padding=ft.Padding(left=44, right=44, top=36, bottom=36),
+                    width=500,
+                    bgcolor=theme.COLORS["surface"],
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                    border=ft.Border.all(1, theme.COLORS["border_strong"]),
+                ),
+            ],
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            expand=True,
+        )
+
+    def _build_countdown_section(self) -> ft.Container:
+        return ft.Container(
+            content=ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.ACCESS_TIME_ROUNDED,
+                                size=16,
+                                color=theme.COLORS["text_secondary"],
+                            ),
+                            self.countdown_text,
+                        ],
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                    ),
+                    ft.Container(height=10),
+                    self.progress_bar,
+                    ft.Container(height=14),
+                    self.jump_btn,
+                ],
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=0,
+            ),
+            padding=ft.Padding(left=20, right=20, top=16, bottom=16),
+            border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+            bgcolor=theme.COLORS["background"],
+            border=ft.Border.all(1, theme.COLORS["border_strong"]),
+            width=400,
+        )
+
+    def _on_jump_click(self, e):
+        self._cancelled = True
+        if self.on_jump_to_login:
+            self.on_jump_to_login()
+
+    def update_countdown(self, remaining: float, total: float):
+        if self._cancelled:
+            return
+        progress = max(0.0, min(1.0, remaining / total))
+        self.progress_bar.value = progress
+        seconds = int(remaining)
+        self.countdown_text.value = f"{seconds} 秒后将自动跳转至扫码登录"
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
+    def cancel(self):
+        self._cancelled = True
+
+
+def create_welcome_page(page: ft.Page = None, on_jump_to_login=None) -> WelcomePage:
+    return WelcomePage(page, on_jump_to_login)
 
 
 def _build_header() -> ft.Column:
@@ -49,7 +139,7 @@ def _build_header() -> ft.Column:
                 ),
                 width=64,
                 height=64,
-                border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
             ),
@@ -103,7 +193,7 @@ def _build_steps_section() -> ft.Container:
                         ),
                         width=24,
                         height=24,
-                        border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                         bgcolor=theme.COLORS["text"],
                         alignment=ft.Alignment.CENTER,
                     ),
@@ -121,7 +211,7 @@ def _build_steps_section() -> ft.Container:
     return ft.Container(
         content=ft.Column(controls=controls, spacing=10),
         padding=ft.Padding(left=20, right=20, top=18, bottom=18),
-        border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+        border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
         bgcolor=theme.COLORS["background"],
         border=ft.Border.all(1, theme.COLORS["border_strong"]),
     )
@@ -170,7 +260,7 @@ def _build_features_section() -> ft.Container:
     return ft.Container(
         content=ft.Column(controls=controls, spacing=10),
         padding=ft.Padding(left=20, right=20, top=18, bottom=18),
-        border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+        border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
         bgcolor=theme.COLORS["background"],
         border=ft.Border.all(1, theme.COLORS["border_strong"]),
     )

@@ -9,16 +9,16 @@ from app.ui.theme import theme
 from app.utils.logger import log
 
 
-def create_dashboard(qzone_data: QzoneData, on_open_dir=None) -> ft.Column:
+def create_dashboard(qzone_data: QzoneData, on_open_dir=None, on_download_details=None) -> ft.Column:
     try:
-        return _create_dashboard_impl(qzone_data, on_open_dir)
+        return _create_dashboard_impl(qzone_data, on_open_dir, on_download_details)
     except Exception as ex:
         log(f"构建仪表盘页面失败: {ex}", "error")
         log(f"错误详情:\n{traceback.format_exc()}", "error")
         return theme.error_state("仪表盘加载出错", str(ex))
 
 
-def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None) -> ft.Column:
+def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_details=None) -> ft.Column:
     user = qzone_data.now_login_user
     if not user:
         return ft.Column([ft.Text("请先登录", size=20)], expand=True)
@@ -59,11 +59,19 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None) -> ft.Column
                         width=44,
                         height=44,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        error_content=ft.Container(
+                            content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=22, color=theme.COLORS["text_muted"]),
+                            width=44,
+                            height=44,
+                            alignment=ft.Alignment.CENTER,
+                            bgcolor=theme.COLORS["background"],
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        ),
                     ),
                     width=46,
                     height=46,
-                    border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                     bgcolor=theme.COLORS["background"],
                     alignment=ft.Alignment.CENTER,
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -138,7 +146,7 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None) -> ft.Column
                 ft.Container(
                     content=ft.Text(first_post_content[:300] + ("..." if len(first_post_content) > 300 else ""), size=14, color=theme.COLORS["text_primary"], selectable=True),
                     padding=theme.SPACING["md"],
-                    border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
                     bgcolor=theme.COLORS["background"],
                 ),
             ],
@@ -158,24 +166,42 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None) -> ft.Column
         rank_card,
     ]
 
-    if on_open_dir:
+    if on_open_dir or on_download_details:
         controls.append(ft.Container(height=16))
+        action_buttons = []
+        if on_download_details:
+            action_buttons.append(
+                ft.Button(
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=14),
+                            ft.Text("补全截断内容", size=13),
+                        ],
+                        spacing=8,
+                    ),
+                    on_click=on_download_details,
+                    **theme.button_primary(),
+                )
+            )
+        if on_open_dir:
+            action_buttons.append(
+                ft.Button(
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=14),
+                            ft.Text("打开下载目录", size=13),
+                        ],
+                        spacing=8,
+                    ),
+                    on_click=on_open_dir,
+                    **theme.button_secondary(),
+                )
+            )
         controls.append(
             ft.Row(
-                controls=[
-                    ft.Button(
-                        content=ft.Row(
-                            [
-                                ft.Icons.FOLDER_OPEN_ROUNDED,
-                                ft.Text("打开下载目录", size=13),
-                            ],
-                            spacing=8,
-                        ),
-                        on_click=on_open_dir,
-                        **theme.button_secondary(),
-                    )
-                ],
+                controls=action_buttons,
                 alignment=ft.MainAxisAlignment.CENTER,
+                spacing=12,
             )
         )
 
@@ -190,7 +216,7 @@ def _build_stat_card(title: str, value: str, icon, color: str) -> ft.Container:
                     content=ft.Icon(icon, size=22, color=color),
                     width=42,
                     height=42,
-                    border_radius=ft.border_radius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
                     bgcolor=ft.Colors.with_opacity(0.08, color),
                     alignment=ft.Alignment.CENTER,
                 ),
@@ -241,7 +267,7 @@ def _build_rank_item(rank: int, user_data, count: int) -> ft.Row:
                 content=ft.Text(str(rank), size=11, weight=ft.FontWeight.W_700, color="#FFFFFF"),
                 width=24,
                 height=24,
-                border_radius=ft.border_radius.all(theme.RADIUS["sm"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=rank_color,
                 alignment=ft.Alignment.CENTER,
             ),
@@ -251,11 +277,19 @@ def _build_rank_item(rank: int, user_data, count: int) -> ft.Row:
                     width=32,
                     height=32,
                     fit=ft.BoxFit.COVER,
-                    border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                    error_content=ft.Container(
+                        content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=16, color=theme.COLORS["text_muted"]),
+                        width=32,
+                        height=32,
+                        alignment=ft.Alignment.CENTER,
+                        bgcolor=theme.COLORS["background"],
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                    ),
                 ),
                 width=34,
                 height=34,
-                border_radius=ft.border_radius.all(theme.RADIUS["pill"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
                 bgcolor=theme.COLORS["background"],
                 alignment=ft.Alignment.CENTER,
                 border=ft.Border.all(1, theme.COLORS["border_strong"]),

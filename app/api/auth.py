@@ -11,9 +11,11 @@ import httpx
 import app.config as cfg
 from app.api.crypto import bkn, ptqr_token
 from app.models import User
+from app.utils.logger import log, log_section, log_step, log_error_with_trace, log_api_request, log_api_response
 
 
 async def fetch_qrcode(client: httpx.AsyncClient) -> tuple[Optional[str], Optional[str]]:
+    log_api_request("fetch_qrcode", {"appid": cfg.APP_ID, "daid": cfg.DAID})
     url = cfg.QRCODE_URL
     params = {
         "appid": cfg.APP_ID,
@@ -31,8 +33,10 @@ async def fetch_qrcode(client: httpx.AsyncClient) -> tuple[Optional[str], Option
         resp.raise_for_status()
         base64_image = base64.b64encode(resp.content).decode("utf-8")
         qrsig = resp.cookies.get("qrsig")
+        log_api_response("fetch_qrcode", resp.status_code, f"qrsig={'已获取' if qrsig else '未获取'}")
         return base64_image, qrsig
-    except Exception:
+    except Exception as e:
+        log_error_with_trace(f"获取二维码失败: {e}")
         return None, None
 
 
@@ -41,7 +45,8 @@ async def poll_qr_status(
 ) -> tuple[str, Optional[dict], Optional[str], Optional[dict]]:
     try:
         token = ptqr_token(qrsig)
-    except Exception:
+    except Exception as e:
+        log_error_with_trace(f"生成ptqr_token失败: {e}")
         return "unknown", None, None, None
     url = cfg.QRCHECK_URL
     params = {
@@ -65,22 +70,27 @@ async def poll_qr_status(
     try:
         resp = await client.get(url, params=params, cookies=cookies)
         text = resp.text
-    except Exception:
+    except Exception as e:
+        log_error_with_trace(f"轮询二维码状态请求失败: {e}")
         return "unknown", None, None, None
 
     if "二维码未失效" in text:
         return "waiting", None, None, None
     elif "二维码认证中" in text:
+        log_step("扫码登录", "二维码已扫描，等待手机确认")
         return "scanning", None, None, None
     elif "二维码已失效" in text:
+        log("[扫码] 二维码已过期", "warning")
         return "expired", None, None, None
     elif "本次登录已被拒绝" in text:
+        log("[扫码] 登录已被拒绝", "warning")
         return "rejected", None, None, None
     elif "登录成功" in text:
         resp_cookies = dict(resp.cookies)
         uin = resp_cookies.get("uin", "")
         sigx_match = re.findall(r"ptsigx=(.*?)&", text)
         sigx = sigx_match[0] if sigx_match else ""
+        log_step("扫码登录", f"登录成功 | uin={uin}")
         return "success", resp_cookies, uin, {"sigx": sigx}
     return "unknown", None, None, None
 
@@ -88,6 +98,7 @@ async def poll_qr_status(
 async def exchange_cookies(
     client: httpx.AsyncClient, uin: str, sigx: str, resp_cookies: dict
 ) -> Optional[dict]:
+    log_api_request("exchange_cookies", {"uin": uin})
     url = cfg.CHECK_SIG_URL
     params = {
         "pttype": 1,
@@ -113,23 +124,30 @@ async def exchange_cookies(
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as temp_client:
             response = await temp_client.get(url, params=params, cookies=resp_cookies)
-            all_cookies = dict(response.cookies)
+            all_cookies = dict(resp_cookies)
+            all_cookies.update(dict(response.cookies))
             all_cookies.update(dict(temp_client.cookies))
+            cookie_keys = list(all_cookies.keys()) if all_cookies else []
+            log_api_response("exchange_cookies", response.status_code, f"cookies_keys={cookie_keys}")
             return all_cookies if all_cookies else None
-    except Exception:
+    except Exception as e:
+        log_error_with_trace(f"交换Cookies失败: {e}")
         return None
 
 
 async def get_user_info(client: httpx.AsyncClient, cookies: dict) -> Optional[User]:
     if not cookies:
+        log("[错误] 获取用户信息失败: cookies为空", "error")
         return None
     p_skey = cookies.get("p_skey", "")
     g_tk = bkn(p_skey)
     uin = re.sub(r"^o0*", "", cookies.get("uin", ""))
     if not uin:
+        log("[错误] 获取用户信息失败: uin为空", "error")
         return None
     url = cfg.PORTRAIT_URL
     params = {"g_tk": str(g_tk), "uins": uin}
+    log_api_request("get_user_info", {"uin": uin})
     try:
         resp = await client.get(url, params=params, cookies=cookies, headers=cfg.DEFAULT_HEADERS)
         try:
@@ -138,8 +156,14 @@ async def get_user_info(client: httpx.AsyncClient, cookies: dict) -> Optional[Us
             info = resp.content.decode("utf-8", errors="replace")
         info = info.strip().lstrip("portraitCallBack(").rstrip(");")
         data = json.loads(info)
-        username = data.get(uin, [None] * 10)
-        username = username[6] if isinstance(username, list) and len(username) > 6 else str(uin)
+        user_data = data.get(uin)
+        username = str(uin)
+        if isinstance(user_data, list) and len(user_data) > 6 and user_data[6]:
+            username = user_data[6]
+        elif isinstance(user_data, dict):
+            username = user_data.get("nick", user_data.get("name", str(uin)))
+        log_api_response("get_user_info", resp.status_code, f"uin={uin} username={username}")
         return User(uin=uin, username=username)
-    except Exception:
+    except Exception as e:
+        log_error_with_trace(f"获取用户信息失败 uin={uin}: {e}")
         return User(uin=uin, username=uin)

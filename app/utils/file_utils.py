@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import re
@@ -11,50 +12,141 @@ import httpx
 from app.utils.logger import log
 
 
-async def save_image(client: httpx.AsyncClient, url: str, file_name: str, save_path: str):
+def _unique_path(path: str) -> str:
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    counter = 1
+    while True:
+        new_path = f"{base}_{counter}{ext}"
+        if not os.path.exists(new_path):
+            return new_path
+        counter += 1
+
+
+def _get_file_hash(content: bytes) -> str:
+    """计算文件内容的MD5哈希，用于增量下载去重。"""
+    return hashlib.md5(content).hexdigest()
+
+
+async def save_image(
+    client: httpx.AsyncClient,
+    url: str,
+    file_name: str,
+    save_path: str,
+    sub_folder: str = "images",
+    skip_existing: bool = True,
+) -> Optional[str]:
+    """保存图片到用户数据目录，支持增量下载。
+
+    Args:
+        client: HTTP客户端
+        url: 图片URL
+        file_name: 文件名（不含扩展名）
+        save_path: 用户数据根目录
+        sub_folder: 子文件夹名称（默认 images）
+        skip_existing: 是否跳过已存在的文件（增量下载）
+
+    Returns:
+        保存的文件路径，失败返回 None
+    """
     if not url or not file_name or not save_path:
         log("保存图片参数不完整", "warning")
-        return
-    safe_name = re.sub(r'[<>:"/\\|?*]', '_', file_name)
+        return None
+
+    safe_name = re.sub(r'[<>:"\/\\|?*]', '_', file_name)
+    target_dir = os.path.join(save_path, sub_folder)
+
     try:
-        os.makedirs(save_path, exist_ok=True)
+        os.makedirs(target_dir, exist_ok=True)
     except OSError:
         pass
+
     try:
-        resp = await client.get(url, timeout=30.0)
-        if resp.status_code == 200 and resp.content:
-            ext = _guess_image_ext(url, resp.headers.get("content-type", ""))
-            path = os.path.join(save_path, f"{safe_name}{ext}")
-            with open(path, "wb") as f:
-                f.write(resp.content)
-            log(f"图片保存成功：{path}", "success")
-        else:
+        resp = await client.get(url, timeout=30.0, follow_redirects=True)
+        if resp.status_code != 200 or not resp.content:
             log(f"图片下载失败，状态码: {resp.status_code}, 内容为空: {not resp.content}", "warning")
+            return None
+
+        ext = _guess_image_ext(url, resp.headers.get("content-type", ""))
+        base_path = os.path.join(target_dir, f"{safe_name}{ext}")
+
+        # 增量下载：检查文件是否已存在
+        if skip_existing and os.path.exists(base_path):
+            existing_size = os.path.getsize(base_path)
+            if existing_size == len(resp.content):
+                log(f"图片已存在，跳过下载：{base_path}", "info")
+                return base_path
+
+        final_path = _unique_path(base_path)
+        with open(final_path, "wb") as f:
+            f.write(resp.content)
+        log(f"图片保存成功：{final_path}", "success")
+        return final_path
+
     except Exception as e:
         log(f"图片保存失败：{e}", "error")
+        return None
 
 
-async def save_video(client: httpx.AsyncClient, url: str, file_name: str, save_path: str):
+async def save_video(
+    client: httpx.AsyncClient,
+    url: str,
+    file_name: str,
+    save_path: str,
+    sub_folder: str = "videos",
+    skip_existing: bool = True,
+) -> Optional[str]:
+    """保存视频到用户数据目录，支持增量下载。
+
+    Args:
+        client: HTTP客户端
+        url: 视频URL
+        file_name: 文件名（不含扩展名）
+        save_path: 用户数据根目录
+        sub_folder: 子文件夹名称（默认 videos）
+        skip_existing: 是否跳过已存在的文件（增量下载）
+
+    Returns:
+        保存的文件路径，失败返回 None
+    """
     if not url or not file_name or not save_path:
         log("保存视频参数不完整", "warning")
-        return
+        return None
+
     safe_name = re.sub(r'[<>:"/\\|?*]', '_', file_name)
+    target_dir = os.path.join(save_path, sub_folder)
+
     try:
-        os.makedirs(save_path, exist_ok=True)
+        os.makedirs(target_dir, exist_ok=True)
     except OSError:
         pass
+
     try:
         resp = await client.get(url, timeout=60.0, follow_redirects=True)
-        if resp.status_code == 200 and resp.content:
-            ext = _guess_video_ext(url, resp.headers.get("content-type", ""))
-            path = os.path.join(save_path, f"{safe_name}{ext}")
-            with open(path, "wb") as f:
-                f.write(resp.content)
-            log(f"视频保存成功：{path}", "success")
-        else:
+        if resp.status_code != 200 or not resp.content:
             log(f"视频下载失败，状态码: {resp.status_code}, 内容为空: {not resp.content}", "warning")
+            return None
+
+        ext = _guess_video_ext(url, resp.headers.get("content-type", ""))
+        base_path = os.path.join(target_dir, f"{safe_name}{ext}")
+
+        # 增量下载：检查文件是否已存在
+        if skip_existing and os.path.exists(base_path):
+            existing_size = os.path.getsize(base_path)
+            if existing_size == len(resp.content):
+                log(f"视频已存在，跳过下载：{base_path}", "info")
+                return base_path
+
+        final_path = _unique_path(base_path)
+        with open(final_path, "wb") as f:
+            f.write(resp.content)
+        log(f"视频保存成功：{final_path}", "success")
+        return final_path
+
     except Exception as e:
         log(f"视频保存失败：{e}", "error")
+        return None
 
 
 def _guess_image_ext(url: str, content_type: str) -> str:

@@ -352,7 +352,7 @@ class NotionTheme:
 
     def flet_theme(self) -> ft.Theme:
         return ft.Theme(
-            font_family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif",
+            font_family="'Microsoft YaHei', 'Segoe UI Emoji', '微软雅黑', sans-serif",
             color_scheme_seed=self.COLORS["text"],
             color_scheme=ft.ColorScheme(
                 primary=self.COLORS["text"],
