@@ -51,6 +51,11 @@ def _slugify(text: str, max_len: int = 60) -> str:
     return text or 'untitled'
 
 
+def _replace_em_to_img(match: re.Match) -> str:
+    emoji_code = match.group(1)
+    return f'<img src="https://qzonestyle.gtimg.cn/qzone/em/{emoji_code}.gif" alt="{emoji_code}" style="width:24px;height:24px;vertical-align:middle;">'
+
+
 class ExportService:
     @staticmethod
     def _get_save_path(data: QzoneData, title: str, ext: str) -> str:
@@ -189,21 +194,23 @@ class ExportService:
         for item in items:
             if not isinstance(item, Message):
                 continue
-            avatar = html_module.escape(item.user.avatar_url if item.user else "")
+            msg_avatar = html_module.escape(item.user.avatar_url if item.user else "")
             nickname = html_module.escape(item.user.username if item.user else "未知")
-            time_str = html_module.escape(str(item.time) if item.time else "")
+            msg_time_str = html_module.escape(str(item.time) if item.time else "")
             content = html_module.escape(item.content or "")
 
             img_html = ""
             for img_url in item.images:
-                img_html += f'<img src="{html_module.escape(img_url)}" class="img" alt="图片">'
+                safe_url = html_module.escape(img_url, quote=True)
+                img_html += f'<img src="{safe_url}" class="img" alt="图片">'
 
             video_html = ""
             if item.videos:
                 video_html += '<div style="margin:10px 0"><strong>🎬 视频:</strong><br>'
                 for v in item.videos:
                     v_url = v.url if hasattr(v, 'url') else str(v)
-                    video_html += f'<video controls style="max-width:100%;border-radius:8px;margin:5px 0"><source src="{html_module.escape(v_url)}"></video><br>'
+                    safe_v_url = html_module.escape(v_url, quote=True)
+                    video_html += f'<video controls style="max-width:100%;border-radius:8px;margin:5px 0"><source src="{safe_v_url}"></video><br>'
                 video_html += '</div>'
 
             music_html = ""
@@ -215,7 +222,8 @@ class ExportService:
                     author = m.get("author", "")
                     music_html += f'<li style="display:flex;align-items:center;gap:10px;margin:5px 0">'
                     if cover:
-                        music_html += f'<img src="{cover}" style="width:50px;height:50px;border-radius:8px">'
+                        safe_cover = html_module.escape(cover, quote=True)
+                        music_html += f'<img src="{safe_cover}" style="width:50px;height:50px;border-radius:8px">'
                     music_html += f'<div><strong>{m_title}</strong>{f" - {author}" if author else ""}</div></li>'
                 music_html += '</ul></div>'
 
@@ -228,18 +236,18 @@ class ExportService:
                 comment_html += '<div class="comment"><div style="font-weight:bold;color:#333;margin-bottom:10px">评论 (' + str(len(item.comments)) + ')</div>'
                 for c in item.comments:
                     if c.content:
-                        avatar = html_module.escape(c.user.avatar_url if c.user and c.user.avatar_url else "")
+                        c_avatar = html_module.escape(c.user.avatar_url if c.user and c.user.avatar_url else "")
                         author = html_module.escape(c.user.username if c.user else "未知")
-                        time_str = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else ""
+                        c_time_str = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else ""
                         reply_html = f'<span class="reply-indicator">回复 @{html_module.escape(c.reply_to)}</span>' if c.reply_to else ""
 
                         comment_html += (
                             f'<div class="comment-item">'
-                            f'<img src="{avatar}" class="comment-avatar" alt="{author}">'
+                            f'<img src="{c_avatar}" class="comment-avatar" alt="{author}">'
                             f'<div class="comment-body">'
                             f'<div class="comment-author">{author}{reply_html}</div>'
                             f'<div class="comment-text">{html_module.escape(c.content)}</div>'
-                            f'<div class="comment-time">{time_str}</div>'
+                            f'<div class="comment-time">{c_time_str}</div>'
                             f'</div></div>'
                         )
                 comment_html += '</div>'
@@ -250,8 +258,8 @@ class ExportService:
 
             html_parts.append(
                 f'<div class="card"><div class="header">'
-                f'<img src="{avatar}" class="avatar">'
-                f'<div><div class="nickname">{nickname}</div><div class="time">{time_str}</div></div>'
+                f'<img src="{msg_avatar}" class="avatar">'
+                f'<div><div class="nickname">{nickname}</div><div class="time">{msg_time_str}</div></div>'
                 f'</div>{location_html}<div class="content">{content}</div>'
                 f'{img_html}{video_html}{music_html}{forward_html}{comment_html}</div>'
             )
@@ -264,6 +272,316 @@ class ExportService:
             log(f"导出成功：{path}", "success")
         except Exception as e:
             log(f"导出HTML失败：{e}", "error")
+
+    @staticmethod
+    def export_qzone_webpage(data: QzoneData, items: list, title: str = "QQ空间说说"):
+        uin = data.now_login_user.uin if data.now_login_user else "unknown"
+        avatar_url = data.now_login_user.avatar_url if data.now_login_user else ""
+        username = data.now_login_user.username if data.now_login_user else "未知"
+
+        html_template = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <style>
+        body {{
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            background-color: #f5f5f5;
+            margin: 0;
+            padding: 20px;
+        }}
+        .container {{
+            max-width: 700px;
+            margin: 0 auto;
+        }}
+        .post {{
+            background-color: #333;
+            color: #fff;
+            padding: 20px;
+            margin-bottom: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }}
+        .avatar {{
+            float: left;
+            margin-right: 15px;
+        }}
+        .avatar img {{
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            object-fit: cover;
+        }}
+        .content {{
+            overflow: hidden;
+        }}
+        .nickname {{
+            font-size: 1.1em;
+            font-weight: bold;
+            color: #fff;
+        }}
+        .time {{
+            color: #999;
+            font-size: 0.85em;
+            margin-top: 2px;
+        }}
+        .message {{
+            margin-top: 10px;
+            font-size: 1em;
+            line-height: 1.6;
+            word-wrap: break-word;
+        }}
+        .image {{
+            margin-top: 10px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            grid-gap: 10px;
+            justify-items: center;
+        }}
+        .image img {{
+            width: 100%;
+            height: auto;
+            max-height: 200px;
+            object-fit: cover;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }}
+        .image img:hover {{
+            opacity: 0.85;
+        }}
+        .comments {{
+            margin-top: 15px;
+            background-color: #444;
+            padding: 10px 15px;
+            border-radius: 8px;
+        }}
+        .comment {{
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 8px 0;
+            border-bottom: 1px solid #555;
+        }}
+        .comment:last-child {{
+            border-bottom: none;
+        }}
+        .comment .avatar img {{
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+        }}
+        .comment .nickname {{
+            font-size: 0.95em;
+            font-weight: bold;
+            color: #ddd;
+        }}
+        .comment .time {{
+            font-size: 0.75em;
+            color: #aaa;
+        }}
+        .comment .message {{
+            margin-top: 2px;
+            font-size: 0.9em;
+            color: #eee;
+        }}
+        .forward-box {{
+            margin-top: 10px;
+            padding: 10px;
+            background-color: #3a3a3a;
+            border-left: 3px solid #666;
+            border-radius: 4px;
+            color: #ccc;
+            font-size: 0.95em;
+        }}
+        .location {{
+            color: #12B7F5;
+            font-size: 0.85em;
+            margin-top: 5px;
+        }}
+        .video-box {{
+            margin-top: 10px;
+        }}
+        .video-box video {{
+            max-width: 100%;
+            border-radius: 8px;
+        }}
+        .music-box {{
+            margin-top: 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background-color: #3a3a3a;
+            padding: 8px;
+            border-radius: 8px;
+        }}
+        .music-box img {{
+            width: 50px;
+            height: 50px;
+            border-radius: 6px;
+        }}
+        .clearfix::after {{
+            content: "";
+            display: table;
+            clear: both;
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        {posts}
+    </div>
+    <script>
+        document.querySelectorAll(".image img").forEach(img => {{
+            img.addEventListener("click", function() {{
+                window.open(this.src, '_blank');
+            }});
+        }});
+    </script>
+</body>
+</html>"""
+
+        post_template_parts = {
+            "open": '<div class="post clearfix"><div class="avatar"><img src="',
+            "avatar_url_end": '" alt="头像"></div><div class="content"><div class="nickname">',
+            "nickname_end": '</div><div class="time">',
+            "time_end": '</div><div class="message">',
+            "message_end": '</div>',
+            "close": '</div></div>',
+        }
+
+        comment_template_parts = {
+            "open": '<div class="comment"><div class="avatar"><img src="',
+            "avatar_url_end": '" alt="评论头像"></div><div><div class="nickname">',
+            "nickname_end": '</div><div class="time">',
+            "time_end": '</div><div class="message">',
+            "message_end": '</div></div></div>',
+        }
+
+        sorted_items = sorted(
+            [item for item in items if isinstance(item, Message)],
+            key=lambda x: x.time if x.time else datetime.min,
+            reverse=True,
+        )
+
+        posts_html = ""
+        for item in sorted_items:
+            time_str = ""
+            if item.time:
+                if isinstance(item.time, datetime):
+                    time_str = item.time.strftime("%Y年%m月%d日 %H:%M:%S")
+                else:
+                    time_str = str(item.time)
+
+            content = item.content or ""
+            content = _EMOJI_PATTERN.sub(_replace_em_to_img, content)
+            content = content.replace("\n", "<br>")
+
+            img_html = ""
+            if item.images:
+                img_parts = ['<div class="image">']
+                for img_url in item.images:
+                    if img_url and img_url.startswith("http"):
+                        safe_url = html_module.escape(img_url.replace("/m&ek=1&kp=1", "/s&ek=1&kp=1").replace("!/m/", "!/s/"), quote=True)
+                        img_parts.append(f'<img src="{safe_url}" alt="图片">')
+                img_parts.append("</div>")
+                img_html = "\n".join(img_parts)
+
+            video_html = ""
+            if item.videos:
+                video_parts = ['<div class="video-box">']
+                for v in item.videos:
+                    v_url = v.url if hasattr(v, "url") else str(v)
+                    if v_url:
+                        safe_v_url = html_module.escape(v_url, quote=True)
+                        video_parts.append(f'<video controls><source src="{safe_v_url}"></video>')
+                video_parts.append("</div>")
+                video_html = "\n".join(video_parts)
+
+            music_html = ""
+            if item.music:
+                music_parts = []
+                for m in item.music:
+                    cover = m.get("cover", "")
+                    m_title = m.get("title", "未知")
+                    author = m.get("author", "")
+                    m_url = m.get("url", "")
+                    part = '<div class="music-box">'
+                    if cover:
+                        part += f'<img src="{html_module.escape(cover, quote=True)}" alt="封面">'
+                    part += f'<div><strong>{html_module.escape(m_title)}</strong>'
+                    if author:
+                        part += f'<br><span style="color:#aaa;font-size:0.85em;">{html_module.escape(author)}</span>'
+                    part += "</div></div>"
+                    music_parts.append(part)
+                music_html = "\n".join(music_parts)
+
+            location_html = ""
+            if item.location:
+                location_html = f'<div class="location">📍 {html_module.escape(item.location)}</div>'
+
+            comment_html = ""
+            if item.comments:
+                comment_parts = ['<div class="comments">']
+                for c in item.comments:
+                    if not c.content:
+                        continue
+                    c_avatar = html_module.escape(c.user.avatar_url if c.user and c.user.avatar_url else "")
+                    c_name = html_module.escape(c.user.username if c.user else "未知")
+                    c_time = ""
+                    if c.time:
+                        c_time = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else str(c.time)
+                    c_content = _EMOJI_PATTERN.sub(_replace_em_to_img, c.content)
+                    c_content = c_content.replace("\n", "<br>")
+                    comment_parts.append(
+                        comment_template_parts["open"]
+                        + c_avatar
+                        + comment_template_parts["avatar_url_end"]
+                        + c_name
+                        + comment_template_parts["nickname_end"]
+                        + c_time
+                        + comment_template_parts["time_end"]
+                        + c_content
+                        + comment_template_parts["message_end"]
+                    )
+                comment_parts.append("</div>")
+                comment_html = "\n".join(comment_parts)
+
+            forward_html = ""
+            if item.forward_content:
+                fwd = _EMOJI_PATTERN.sub(_replace_em_to_img, item.forward_content)
+                fwd = fwd.replace("\n", "<br>")
+                forward_html = f'<div class="forward-box">{fwd}</div>'
+
+            posts_html += (
+                post_template_parts["open"]
+                + html_module.escape(item.user.avatar_url if item.user and item.user.avatar_url else avatar_url, quote=True)
+                + post_template_parts["avatar_url_end"]
+                + html_module.escape(item.user.username if item.user and item.user.username else username)
+                + post_template_parts["nickname_end"]
+                + html_module.escape(time_str)
+                + post_template_parts["time_end"]
+                + content
+                + post_template_parts["message_end"]
+                + location_html
+                + img_html
+                + video_html
+                + music_html
+                + forward_html
+                + comment_html
+                + post_template_parts["close"]
+            )
+
+        final_html = html_template.replace("{title}", html_module.escape(title)).replace("{posts}", posts_html)
+        path = os.path.join(data.save_path or os.getcwd(), f"{uin}_说说网页版.html")
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(final_html)
+            log(f"导出QQ空间网页版成功：{path}", "success")
+        except Exception as e:
+            log(f"导出QQ空间网页版失败：{e}", "error")
 
     @staticmethod
     def export_hexo_markdown(data: QzoneData, items: list):

@@ -4,8 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
-import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -13,14 +12,16 @@ import httpx
 
 import app.config as cfg
 from app.api.qzone import (
+    RateLimiter,
     fetch_all_board_messages,
     fetch_all_messages,
     fetch_friends,
     fetch_single_message,
+    smart_merge_messages,
 )
 from app.models import Message, QzoneData, User
 from app.services.data_store import DataStore
-from app.utils.logger import log, log_error_with_trace, log_progress, log_section, log_step
+from app.utils.logger import log, log_error_with_trace, log_section, log_step
 
 
 @dataclass
@@ -133,74 +134,22 @@ class IncrementalState:
 
     @classmethod
     def from_dict(cls, data: dict) -> IncrementalState:
+        if not isinstance(data, dict):
+            return cls()
+        msg_formats_raw = data.get("message_formats", [])
+        board_formats_raw = data.get("board_formats", [])
+        cached_msgs_raw = data.get("cached_messages", [])
+        cached_board_raw = data.get("cached_board_messages", [])
         return cls(
             uin=data.get("uin", ""),
             last_sync_time=data.get("last_sync_time", ""),
-            message_formats=[RequestFormat.from_dict(f) for f in data.get("message_formats", [])],
-            board_formats=[RequestFormat.from_dict(f) for f in data.get("board_formats", [])],
-            cached_messages=[CachedMessage.from_dict(m) for m in data.get("cached_messages", [])],
-            cached_board_messages=[CachedMessage.from_dict(m) for m in data.get("cached_board_messages", [])],
+            message_formats=[RequestFormat.from_dict(f) for f in msg_formats_raw if isinstance(f, dict)],
+            board_formats=[RequestFormat.from_dict(f) for f in board_formats_raw if isinstance(f, dict)],
+            cached_messages=[CachedMessage.from_dict(m) for m in cached_msgs_raw if isinstance(m, dict)],
+            cached_board_messages=[CachedMessage.from_dict(m) for m in cached_board_raw if isinstance(m, dict)],
             cached_friends_hash=data.get("cached_friends_hash", ""),
             data_version=data.get("data_version", "1.0"),
         )
-
-
-class RateLimiter:
-    """API请求频率限制器，防止触发远端限流。"""
-
-    def __init__(self, max_requests: int = 10, time_window: float = 1.0, min_interval: float = 0.1):
-        """
-        Args:
-            max_requests: 时间窗口内最大请求数，必须大于 0
-            time_window: 时间窗口长度（秒），必须大于 0
-            min_interval: 相邻请求最小间隔（秒），必须大于等于 0
-        """
-        if not isinstance(max_requests, int) or max_requests < 1:
-            raise ValueError(f"max_requests 必须为正整数，当前值: {max_requests}")
-        if time_window <= 0:
-            raise ValueError(f"time_window 必须大于 0，当前值: {time_window}")
-        if min_interval < 0:
-            raise ValueError(f"min_interval 必须大于等于 0，当前值: {min_interval}")
-        self.max_requests = max_requests
-        self.time_window = time_window
-        self.min_interval = min_interval
-        self._request_times: list[float] = []
-        self._last_request_time: float = 0.0
-        self._lock = asyncio.Lock()
-
-    async def acquire(self):
-        """获取请求许可，必要时等待。"""
-        async with self._lock:
-            now = time.monotonic()
-
-            # 清理过期的请求记录
-            cutoff = now - self.time_window
-            self._request_times = [t for t in self._request_times if t > cutoff]
-
-            # 检查是否超过频率限制
-            if self._request_times and len(self._request_times) >= self.max_requests:
-                sleep_time = self._request_times[0] - cutoff + 0.01
-                if sleep_time > 0:
-                    log(f"[限流] 请求频率过高，等待 {sleep_time:.2f} 秒", "warning")
-                    await asyncio.sleep(sleep_time)
-                    return await self.acquire()
-
-            # 检查最小间隔
-            elapsed = now - self._last_request_time
-            if elapsed < self.min_interval:
-                sleep_time = self.min_interval - elapsed
-                await asyncio.sleep(sleep_time)
-                now = time.monotonic()
-
-            self._request_times.append(now)
-            self._last_request_time = now
-
-    async def __aenter__(self):
-        await self.acquire()
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        pass
 
 
 class RetryWithBackoff:
@@ -260,7 +209,9 @@ class RetryWithBackoff:
                 await asyncio.sleep(delay)
 
         log_error_with_trace(f"操作最终失败，已重试{self.max_retries}次: {last_error}")
-        raise last_error
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("操作失败，但未捕获到具体异常")
 
 
 class IncrementalDownloader:
@@ -288,7 +239,7 @@ class IncrementalDownloader:
         self.save_path = save_path
         self.uin = uin or ""
         self.state = IncrementalState(uin=self.uin)
-        self.rate_limiter = RateLimiter(max_requests=8, time_window=1.0, min_interval=0.15)
+        self.rate_limiter = RateLimiter(max_requests=5, time_window=2.0, min_interval=0.3)
         self.retry_handler = RetryWithBackoff(
             max_retries=cfg.MAX_RETRIES,
             base_delay=cfg.RETRY_DELAY_BASE,
@@ -315,6 +266,15 @@ class IncrementalDownloader:
             self.state = loaded
             log(f"[增量] 已加载本地状态，上次同步: {loaded.last_sync_time or '从未'}", "info")
             return True
+        except json.JSONDecodeError as e:
+            log(f"[增量] 状态文件JSON损坏: {e}", "error")
+            backup_path = self._state_file + ".corrupted"
+            try:
+                os.replace(self._state_file, backup_path)
+                log(f"[增量] 已将损坏的状态文件备份到: {backup_path}", "warning")
+            except Exception:
+                pass
+            return False
         except Exception as e:
             log(f"[增量] 加载本地状态失败: {e}", "error")
             return False
@@ -369,7 +329,6 @@ class IncrementalDownloader:
 
         分析历史时间范围，生成对应的请求格式模板。
         """
-        now = datetime.now()
 
         # 说说列表请求格式
         msg_formats = [
@@ -657,7 +616,8 @@ class IncrementalDownloader:
 
         # 5. 合并更新
         existing = self._restore_messages_from_cache(self.state.cached_messages)
-        merged = self._merge_messages(existing, new_msgs, changed_msgs)
+        all_new = new_msgs + changed_msgs
+        merged = smart_merge_messages(existing, all_new)
 
         # 对变更的消息，尝试获取完整内容
         if changed_msgs:
@@ -676,10 +636,10 @@ class IncrementalDownloader:
                             )
                         if detail_data and detail_data.get("code") == 0:
                             from app.api.qzone import _apply_detail_content
-                            detail = detail_data.get("data", {})
+                            detail = detail_data.get("data", {}) or detail_data
                             for m in merged:
                                 if m.topic_id == msg.topic_id:
-                                    _apply_detail_content(m, detail)
+                                    _apply_detail_content(m, detail, raw_response=detail_data)
                                     break
                     except Exception as e:
                         log(f"[增量] 获取详情失败 {msg.topic_id}: {e}", "warning")
@@ -744,7 +704,8 @@ class IncrementalDownloader:
             return self._restore_board_messages_from_cache(self.state.cached_board_messages)
 
         existing = self._restore_board_messages_from_cache(self.state.cached_board_messages)
-        merged = self._merge_messages(existing, new_msgs, changed_msgs)
+        all_new = new_msgs + changed_msgs
+        merged = smart_merge_messages(existing, all_new)
 
         self.state.cached_board_messages = [self._message_to_cache(m) for m in merged]
         self._save_state()
@@ -792,18 +753,17 @@ class IncrementalDownloader:
 
         return fetched_friends
 
-    def _restore_messages_from_cache(self, cached: list[CachedMessage]) -> list[Message]:
+    def _restore_messages_from_cache(self, _cached: list[CachedMessage]) -> list[Message]:
         """从本地 DataStore 恢复完整的消息对象。"""
         qzone_data = self._data_store.load()
         if qzone_data and qzone_data.messages:
-            return qzone_data.messages
+            return [m for m in qzone_data.messages if m.msg_type != "留言"]
         return []
 
-    def _restore_board_messages_from_cache(self, cached: list[CachedMessage]) -> list[Message]:
+    def _restore_board_messages_from_cache(self, _cached: list[CachedMessage]) -> list[Message]:
         """从本地 DataStore 恢复留言板消息。"""
         qzone_data = self._data_store.load()
         if qzone_data and qzone_data.messages:
-            # 过滤出留言类型的消息
             return [m for m in qzone_data.messages if m.msg_type == "留言"]
         return []
 
@@ -813,18 +773,24 @@ class IncrementalDownloader:
 
     def clear_cache(self):
         """清除本地缓存。"""
-        try:
-            if os.path.exists(self._state_file):
-                os.remove(self._state_file)
-            if os.path.exists(self._formats_file):
-                os.remove(self._formats_file)
-            data_file = os.path.join(self.save_path, DataStore.DATA_FILENAME)
-            if os.path.exists(data_file):
+        errors = []
+        for file_path in (self._state_file, self._formats_file):
+            if os.path.exists(file_path):
+                try:
+                    os.remove(file_path)
+                except Exception as e:
+                    errors.append(f"{os.path.basename(file_path)}: {e}")
+        data_file = os.path.join(self.save_path, DataStore.DATA_FILENAME)
+        if os.path.exists(data_file):
+            try:
                 os.remove(data_file)
-            self.state = IncrementalState(uin=self.uin)
+            except Exception as e:
+                errors.append(f"{DataStore.DATA_FILENAME}: {e}")
+        self.state = IncrementalState(uin=self.uin)
+        if errors:
+            log(f"[增量] 清除缓存部分失败: {', '.join(errors)}", "error")
+        else:
             log("[增量] 本地缓存已清除", "info")
-        except Exception as e:
-            log(f"[增量] 清除缓存失败: {e}", "error")
 
     def get_stats(self) -> dict:
         """获取增量下载统计信息。"""

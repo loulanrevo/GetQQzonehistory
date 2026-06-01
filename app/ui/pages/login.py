@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 
 import flet as ft
 import httpx
@@ -18,40 +17,43 @@ class LoginPage:
         self.client = client
         self.qzone_data = qzone_data
         self.on_login_success = on_login_success
-        self.cookies_input = ft.TextField(
-            label="请输入 Cookies",
-            hint_text="从浏览器复制QQ空间Cookies粘贴到此处",
-            multiline=True,
-            min_lines=4,
-            max_lines=8,
-            **theme.glass_input(),
-        )
         self.qr_code_img = ft.Image(
             src="",
-            width=180,
-            height=180,
+            width=160,
+            height=160,
             fit=ft.BoxFit.CONTAIN,
-            border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
             visible=False,
         )
-        self.qr_status_text = ft.Text("", size=13, color=theme.COLORS["text_secondary"])
-        self.progress_bar = ft.ProgressBar(width=280, height=3, visible=False, bar_height=3, color=theme.COLORS["text"])
-        self.progress_text = ft.Text("", size=13, color=theme.COLORS["text_secondary"])
-        self.login_mode = "qr"
+        self.qr_status_text = theme.text("", size=13, color=theme.COLORS["text_secondary"])
+        self.progress_bar = ft.ProgressBar(width=240, height=2, visible=False, bar_height=2, color=theme.COLORS["blue"], bgcolor=theme.COLORS["border_strong"])
+        self.progress_text = theme.text("", size=12, color=theme.COLORS["text_secondary"])
         self._polling = False
 
     def build(self) -> ft.Column:
         return ft.Column(
             controls=[
-                ft.Container(height=36),
+                ft.Container(height=24),
                 ft.Container(
                     content=ft.Column(
                         controls=[
                             _build_login_header(),
-                            ft.Container(height=24),
-                            self._build_mode_tabs(),
                             ft.Container(height=20),
-                            self._build_login_content(),
+                            self.qr_code_img,
+                            ft.Container(height=8),
+                            self.qr_status_text,
+                            ft.Container(height=12),
+                            ft.Button(
+                                content=ft.Row(
+                                    [
+                                        ft.Icon(ft.Icons.REFRESH_ROUNDED, size=14),
+                                        theme.text("刷新二维码", size=13, weight=ft.FontWeight.W_400),
+                                    ],
+                                    spacing=6,
+                                ),
+                                on_click=self._on_refresh_qr,
+                                **theme.button_secondary(),
+                            ),
                             ft.Container(height=16),
                             self.progress_bar,
                             self.progress_text,
@@ -60,11 +62,17 @@ class LoginPage:
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=0,
                     ),
-                    padding=ft.Padding(left=40, right=40, top=32, bottom=32),
-                    width=420,
+                    padding=ft.Padding(left=40, right=40, top=36, bottom=36),
+                    width=380,
                     bgcolor=theme.COLORS["surface"],
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
+                    shadow=ft.BoxShadow(
+                        spread_radius=0,
+                        blur_radius=2,
+                        color=theme.COLORS["shadow"],
+                        offset=ft.Offset(0, 1),
+                    ),
                 ),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
@@ -72,112 +80,9 @@ class LoginPage:
             expand=True,
         )
 
-    def _build_mode_tabs(self) -> ft.Row:
-        cookies_active = self.login_mode == "cookies"
-        qr_active = self.login_mode == "qr"
-
-        return ft.Row(
-            controls=[
-                ft.Button(
-                    content=ft.Row(
-                        [
-                            ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=14),
-                            ft.Text("扫码登录", size=13),
-                        ],
-                        spacing=6,
-                    ),
-                    on_click=lambda e: self._switch_mode("qr"),
-                    **(theme.button_primary() if qr_active else theme.button_ghost()),
-                ),
-                ft.Button(
-                    content=ft.Row(
-                        [
-                            ft.Icon(ft.Icons.KEY_ROUNDED, size=14),
-                            ft.Text("Cookies登录", size=13),
-                        ],
-                        spacing=6,
-                    ),
-                    on_click=lambda e: self._switch_mode("cookies"),
-                    **(theme.button_primary() if cookies_active else theme.button_ghost()),
-                ),
-            ],
-            spacing=6,
-        )
-
-    def _build_login_content(self) -> ft.Column:
-        if self.login_mode == "cookies":
-            return ft.Column(
-                controls=[
-                    self.cookies_input,
-                    ft.Container(height=12),
-                    ft.Button(
-                        content=ft.Row(
-                            [
-                                ft.Icon(ft.Icons.LOGIN_ROUNDED, size=14),
-                                ft.Text("登录", size=13, weight=ft.FontWeight.W_500),
-                            ],
-                            spacing=8,
-                        ),
-                        on_click=self._on_cookies_login,
-                        **theme.button_primary(),
-                    ),
-                    ft.Container(height=8),
-                    ft.Text(
-                        "提示：在浏览器登录QQ空间后，按F12打开开发者工具，\n在Application > Cookies中复制所有Cookie值",
-                        size=11,
-                        color=theme.COLORS["text_muted"],
-                        text_align=ft.TextAlign.CENTER,
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.CENTER,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=0,
-            )
-        else:
-            return ft.Column(
-                controls=[
-                    self.qr_code_img,
-                    ft.Container(height=8),
-                    self.qr_status_text,
-                    ft.Container(height=12),
-                    ft.Button(
-                        content=ft.Row(
-                            [
-                                ft.Icon(ft.Icons.REFRESH_ROUNDED, size=14),
-                                ft.Text("刷新二维码", size=13, weight=ft.FontWeight.W_500),
-                            ],
-                            spacing=8,
-                        ),
-                        on_click=self._on_refresh_qr,
-                        **theme.button_secondary(),
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.CENTER,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=0,
-            )
-
-    def _switch_mode(self, mode: str):
-        self.login_mode = mode
-        if mode == "qr":
-            self.page.run_task(self._on_refresh_qr, None)
-
-    async def _on_cookies_login(self, e):
-        cookies_str = self.cookies_input.value.strip()
-        if not cookies_str:
-            log("[错误] 请输入Cookies", "error")
-            return
-        log_step("登录", "使用Cookies方式登录")
-        await self._do_login(cookies_str)
-
-    async def _do_login(self, cookies_input):
+    async def _do_login(self, cookies: dict):
         try:
             from app.api.auth import get_user_info
-
-            if isinstance(cookies_input, dict):
-                cookies = cookies_input
-            else:
-                cookies = self._parse_cookies(cookies_input)
 
             log_step("登录验证", "正在验证登录状态...")
             user = await get_user_info(self.client, cookies)
@@ -186,96 +91,19 @@ class LoginPage:
                 return
 
             self.qzone_data.now_login_user = user
-            self.page.session.store.set("user_cookies", cookies)
+            try:
+                self.page.session.store.set("user_cookies", cookies)
+            except AttributeError:
+                try:
+                    self.page.session.set("user_cookies", cookies)
+                except Exception:
+                    log("[警告] 无法保存cookies到session", "warning")
             log(f"[成功] 登录成功：{user.username} (uin={user.uin})", "success")
 
             if self.on_login_success:
                 await self.on_login_success(cookies)
         except Exception as ex:
             log_error_with_trace(f"登录失败: {ex}", ex)
-
-    @staticmethod
-    def _parse_cookies(cookies_str: str) -> dict:
-        cookies = {}
-        if not cookies_str:
-            return cookies
-
-        stripped = cookies_str.strip()
-
-        if stripped.startswith("{") or stripped.startswith("["):
-            import json
-            try:
-                data = json.loads(stripped)
-                if isinstance(data, dict):
-                    return data
-                if isinstance(data, list):
-                    for item in data:
-                        if isinstance(item, dict) and "name" in item and "value" in item:
-                            cookies[item["name"]] = item["value"]
-                    if cookies:
-                        return cookies
-            except (json.JSONDecodeError, ValueError):
-                pass
-
-        lines = stripped.split("\n")
-        has_tabs = any("\t" in line for line in lines if line.strip())
-        if has_tabs:
-            for line in lines:
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    name = parts[0].strip()
-                    value = parts[1].strip()
-                    if name and not name.startswith("#"):
-                        cookies[name] = value
-            if cookies:
-                return cookies
-
-        if LoginPage._is_browser_export(stripped):
-            return LoginPage._parse_browser_cookies(stripped)
-
-        flat = stripped.replace("\n", ";")
-        for item in flat.split(";"):
-            item = item.strip()
-            if "=" in item:
-                key, _, value = item.partition("=")
-                key = key.strip()
-                value = value.strip()
-                if key and value:
-                    cookies[key] = value
-
-        return cookies
-
-    @staticmethod
-    def _is_browser_export(text: str) -> bool:
-        lines = [l.strip() for l in text.split("\n") if l.strip()]
-        domain_count = 0
-        for line in lines:
-            if line.startswith("."):
-                domain_count += 1
-            elif re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9-]*\.)*[a-zA-Z0-9-]+\.(com|cn|net|org|io|dev|app)$', line):
-                domain_count += 1
-        return domain_count >= 2
-
-    @staticmethod
-    def _parse_browser_cookies(text: str) -> dict:
-        cookies = {}
-        lines = [l.strip() for l in text.split("\n") if l.strip()]
-
-        def is_domain(line):
-            if line.startswith("."):
-                return True
-            if re.match(r'^[a-zA-Z0-9]([a-zA-Z0-9-]*\.)*[a-zA-Z0-9-]+\.(com|cn|net|org|io|dev|app)$', line):
-                return True
-            return False
-
-        for i, line in enumerate(lines):
-            if is_domain(line) and i >= 2:
-                name = lines[i - 2]
-                value = lines[i - 1]
-                if name and value:
-                    cookies[name] = value
-
-        return cookies
 
     async def _on_refresh_qr(self, e=None):
         if self._polling:
@@ -314,10 +142,6 @@ class LoginPage:
             max_polls = 60
             for poll_idx in range(max_polls):
                 await asyncio.sleep(cfg.POLL_INTERVAL)
-
-                if self.login_mode != "qr":
-                    log("[扫码] 已切换到其他登录模式，停止轮询")
-                    return
 
                 status, resp_cookies, uin, extra = await poll_qr_status(self.client, qrsig)
 
@@ -398,8 +222,7 @@ class LoginPage:
             self._polling = False
 
     async def load_qr(self):
-        if self.login_mode == "qr":
-            await self._on_refresh_qr(None)
+        await self._on_refresh_qr(None)
 
     def show_progress(self, message: str):
         self.progress_bar.visible = True
@@ -417,17 +240,17 @@ def _build_login_header() -> ft.Column:
     return ft.Column(
         controls=[
             ft.Container(
-                content=ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=28, color=theme.COLORS["text"]),
-                width=56,
-                height=56,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                content=ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=22, color=theme.COLORS["text_primary"]),
+                width=44,
+                height=44,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
             ),
-            ft.Container(height=16),
-            ft.Text("QQ空间登录", size=22, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
+            ft.Container(height=12),
+            theme.text("QQ空间登录", size=20, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
             ft.Container(height=4),
-            ft.Text("选择登录方式获取数据", size=13, color=theme.COLORS["text_secondary"]),
+            theme.text("扫码登录获取数据", size=13, color=theme.COLORS["text_secondary"]),
         ],
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         spacing=0,

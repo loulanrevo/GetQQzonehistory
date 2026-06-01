@@ -8,7 +8,8 @@ from typing import Callable, Optional
 
 import httpx
 
-from app.api.qzone import fetch_single_message, _apply_detail_content, _msg_needs_detail
+import app.config as cfg
+from app.api.qzone import fetch_single_message, _apply_detail_content, _msg_needs_detail, RateLimiter
 from app.models import Message, QzoneData
 from app.utils.logger import log
 
@@ -21,6 +22,7 @@ class DetailDownloader:
     2. 支持断点续传，记录已处理的 topic_id
     3. 增量下载截断说说的完整内容
     4. 保存进度到本地文件，避免重复下载
+    5. 集成限流控制，防止触发API限流
     """
 
     def __init__(self, qzone_data: QzoneData, client: httpx.AsyncClient, cookies: dict):
@@ -29,6 +31,7 @@ class DetailDownloader:
         self.cookies = cookies
         self.progress_file = self._get_progress_file_path()
         self._processed_ids: set[str] = set()
+        self.rate_limiter = RateLimiter(max_requests=3, time_window=2.0, min_interval=0.5)
         self._load_progress()
 
     def _get_progress_file_path(self) -> str:
@@ -119,6 +122,8 @@ class DetailDownloader:
         downloaded = 0
         failed = 0
         skipped = 0
+        consecutive_rate_limits = 0
+        MAX_CONSECUTIVE_RATE_LIMITS = 5
 
         for idx, msg in enumerate(truncated):
             if msg.topic_id in self._processed_ids:
@@ -133,6 +138,9 @@ class DetailDownloader:
                 progress_callback(idx + 1, total, status_msg)
 
             try:
+                # 使用限流器控制请求频率
+                await self.rate_limiter.acquire()
+
                 detail_data = await fetch_single_message(
                     self.client,
                     self.cookies,
@@ -141,19 +149,41 @@ class DetailDownloader:
                     need_full_content=need_expand,
                 )
 
-                if detail_data and detail_data.get("code") == 0:
-                    detail = detail_data.get("data", {})
+                # 检测是否被限流
+                is_rate_limited = False
+                if detail_data is None:
+                    is_rate_limited = True
+                elif detail_data.get("code") != 0:
+                    msg_text = detail_data.get("message", "")
+                    if "使用人数过多" in msg_text or "频繁" in msg_text or "限制" in msg_text:
+                        is_rate_limited = True
 
-                    # 补全截断内容
+                if is_rate_limited:
+                    consecutive_rate_limits += 1
+                    if consecutive_rate_limits >= MAX_CONSECUTIVE_RATE_LIMITS:
+                        log(f"[API限流] 连续{MAX_CONSECUTIVE_RATE_LIMITS}次被限流，暂停详情获取。已处理 {idx}/{total} 条", "warning")
+                        break
+
+                    extra_delay = cfg.RETRY_DELAY_BASE * (2 ** min(consecutive_rate_limits, 4))
+                    log(f"[API限流] 详情获取被限流，额外等待 {extra_delay:.1f} 秒", "warning")
+                    await asyncio.sleep(extra_delay)
+                    continue
+                else:
+                    consecutive_rate_limits = max(0, consecutive_rate_limits - 1)
+
+                if detail_data and detail_data.get("code") == 0:
+                    detail = detail_data.get("data", {}) or detail_data
+
                     if need_expand:
-                        if _apply_detail_content(msg, detail):
+                        if _apply_detail_content(msg, detail, raw_response=detail_data):
                             downloaded += 1
 
-                    # 补全图片和视频
                     if need_pics or need_videos:
                         from app.api.qzone import _parse_pics_and_videos
 
                         detail_images, detail_videos = _parse_pics_and_videos(detail)
+                        if not detail_images and not detail_videos:
+                            detail_images, detail_videos = _parse_pics_and_videos(detail_data)
                         if need_pics and detail_images:
                             merged_images = list(dict.fromkeys(msg.images + detail_images))
                             msg.images = merged_images

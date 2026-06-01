@@ -4,46 +4,58 @@ import flet as ft
 
 
 class NotionTheme:
-    """Notion Style Design System — 精确对齐 Notion 设计语言"""
-
     SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".qzone_history_settings.json")
+
+    FONT_FAMILY = "'Microsoft YaHei', 'Segoe UI Emoji', '微软雅黑', sans-serif"
 
     COLORS = {
         "text": "#37352f",
         "background": "#f7f6f3",
         "surface": "#ffffff",
-        "hover": "#efedea",
-        "active": "#e3e1db",
+        "hover": "#f1f1ef",
+        "active": "#e8e7e3",
+        "selected": "#e9e9e7",
         "blue": "#2eaadc",
+        "blue_bg": "#e3f2fa",
         "red": "#eb5757",
+        "red_bg": "#fce4e4",
         "teal": "#0f7b6c",
+        "teal_bg": "#e2f3f0",
         "yellow": "#dfab01",
+        "yellow_bg": "#fef9ec",
         "orange": "#c25d1c",
         "pink": "#db6a8b",
         "purple": "#a083ff",
+        "purple_bg": "#efedfe",
         "border": "rgba(55, 53, 47, 0.09)",
         "border_strong": "#e3e2e0",
+        "border_focus": "#2eaadc",
         "text_primary": "#37352f",
         "text_secondary": "#787774",
         "text_muted": "#9b9a97",
-        "text_placeholder": "#9b9a97",
+        "text_placeholder": "#b4b4b0",
         "success": "#0f7b6c",
         "warning": "#d97706",
         "error": "#eb5757",
+        "shadow": "rgba(55, 53, 47, 0.08)",
+        "overlay": "rgba(55, 53, 47, 0.04)",
     }
 
     TYPOGRAPHY = {
-        "h1": {"size": 30, "weight": ft.FontWeight.W_700},
-        "h2": {"size": 24, "weight": ft.FontWeight.W_600},
-        "h3": {"size": 20, "weight": ft.FontWeight.W_600},
+        "h1": {"size": 30, "weight": ft.FontWeight.W_500},
+        "h2": {"size": 24, "weight": ft.FontWeight.W_500},
+        "h3": {"size": 20, "weight": ft.FontWeight.W_500},
         "body": {"size": 15, "weight": ft.FontWeight.W_400},
+        "body_medium": {"size": 14, "weight": ft.FontWeight.W_400},
         "small": {"size": 13, "weight": ft.FontWeight.W_400},
         "caption": {"size": 12, "weight": ft.FontWeight.W_400},
-        "label": {"size": 11, "weight": ft.FontWeight.W_500},
+        "label": {"size": 11, "weight": ft.FontWeight.W_400},
+        "overline": {"size": 10, "weight": ft.FontWeight.W_400},
     }
 
     RADIUS = {
         "none": 0,
+        "xs": 3,
         "sm": 4,
         "md": 6,
         "lg": 8,
@@ -59,6 +71,7 @@ class NotionTheme:
         "xl": 20,
         "xxl": 24,
         "xxxl": 32,
+        "xxxxl": 48,
     }
 
     TRANSITION_MS = 150
@@ -67,7 +80,7 @@ class NotionTheme:
         self.mode = mode
 
     def switch_mode(self, mode: str):
-        pass
+        self.mode = mode
 
     def save_settings(self):
         pass
@@ -81,18 +94,30 @@ class NotionTheme:
     def _active_bg(self):
         return self.COLORS["active"]
 
-    def card(self, radius: str = "lg") -> dict:
+    def card(self, radius: str = "md") -> dict:
         return {
             "bgcolor": self.COLORS["surface"],
             "border_radius": self.RADIUS[radius],
             "border": ft.Border.all(1, self.COLORS["border_strong"]),
+            "shadow": ft.BoxShadow(
+                spread_radius=0,
+                blur_radius=1,
+                color=self.COLORS["shadow"],
+                offset=ft.Offset(0, 1),
+            ),
         }
 
     def block_card(self) -> dict:
         return {
             "bgcolor": self.COLORS["surface"],
-            "border_radius": self.RADIUS["lg"],
+            "border_radius": self.RADIUS["md"],
             "border": ft.Border.all(1, self.COLORS["border_strong"]),
+            "shadow": ft.BoxShadow(
+                spread_radius=0,
+                blur_radius=1,
+                color=self.COLORS["shadow"],
+                offset=ft.Offset(0, 1),
+            ),
         }
 
     def sidebar_container(self) -> dict:
@@ -105,14 +130,14 @@ class NotionTheme:
                 right=ft.BorderSide(1, self.COLORS["border_strong"]),
                 bottom=ft.BorderSide(0, ft.Colors.TRANSPARENT),
             ),
-            "padding": ft.Padding(top=16, bottom=16, left=14, right=14),
+            "padding": ft.Padding(top=12, bottom=12, left=10, right=10),
         }
 
     def content_area(self) -> dict:
         return {
             "bgcolor": self.COLORS["background"],
             "border_radius": 0,
-            "padding": ft.Padding(left=32, top=28, right=32, bottom=28),
+            "padding": ft.Padding(left=40, top=32, right=40, bottom=32),
         }
 
     def button_primary(self) -> dict:
@@ -125,10 +150,10 @@ class NotionTheme:
                 },
                 color={ft.ControlState.DEFAULT: "#FFFFFF"},
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=ft.Padding(left=20, right=20, top=10, bottom=10),
+                padding=ft.Padding(left=16, right=16, top=8, bottom=8),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
+                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
             ),
         }
 
@@ -145,10 +170,10 @@ class NotionTheme:
                     ft.ControlState.HOVERED: self.COLORS["text_primary"],
                 },
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=ft.Padding(left=20, right=20, top=10, bottom=10),
+                padding=ft.Padding(left=16, right=16, top=8, bottom=8),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
+                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
                 side=ft.BorderSide(1, self.COLORS["border_strong"]),
             ),
         }
@@ -165,10 +190,10 @@ class NotionTheme:
                     ft.ControlState.HOVERED: self.COLORS["text_primary"],
                 },
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
+                padding=ft.Padding(left=10, right=10, top=6, bottom=6),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
+                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
             ),
         }
 
@@ -181,10 +206,10 @@ class NotionTheme:
                 },
                 color={ft.ControlState.DEFAULT: self.COLORS["red"]},
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
+                padding=ft.Padding(left=10, right=10, top=6, bottom=6),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
+                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
             ),
         }
 
@@ -195,8 +220,8 @@ class NotionTheme:
                     ft.ControlState.DEFAULT: ft.Colors.with_opacity(0.0, self.COLORS["surface"]),
                     ft.ControlState.HOVERED: self._hover_bg(),
                 },
-                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=10,
+                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
+                padding=8,
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
             ),
@@ -207,15 +232,15 @@ class NotionTheme:
             return {
                 "style": ft.ButtonStyle(
                     bgcolor={
-                        ft.ControlState.DEFAULT: self._hover_bg(),
+                        ft.ControlState.DEFAULT: self.COLORS["selected"],
                         ft.ControlState.HOVERED: self._active_bg(),
                     },
                     color={ft.ControlState.DEFAULT: self.COLORS["text_primary"]},
-                    shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                    padding=ft.Padding(left=12, right=12, top=9, bottom=9),
+                    shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
+                    padding=ft.Padding(left=10, right=10, top=7, bottom=7),
                     elevation=0,
                     animation_duration=self.TRANSITION_MS,
-                    text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
+                    text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
                 ),
             }
         return {
@@ -228,8 +253,8 @@ class NotionTheme:
                     ft.ControlState.DEFAULT: self.COLORS["text_secondary"],
                     ft.ControlState.HOVERED: self.COLORS["text_primary"],
                 },
-                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
-                padding=ft.Padding(left=12, right=12, top=9, bottom=9),
+                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
+                padding=ft.Padding(left=10, right=10, top=7, bottom=7),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
                 text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
@@ -238,7 +263,7 @@ class NotionTheme:
 
     def glass_input(self) -> dict:
         return {
-            "border_radius": self.RADIUS["md"],
+            "border_radius": self.RADIUS["sm"],
             "border_color": self.COLORS["border_strong"],
             "focused_border_color": self.COLORS["blue"],
             "text_size": 14,
@@ -249,70 +274,70 @@ class NotionTheme:
             "hint_style": ft.TextStyle(size=14, color=self.COLORS["text_placeholder"]),
             "text_style": ft.TextStyle(size=14),
             "label_style": ft.TextStyle(size=12, color=self.COLORS["text_muted"]),
-            "content_padding": ft.Padding(left=14, right=14, top=14, bottom=14),
+            "content_padding": ft.Padding(left=12, right=12, top=12, bottom=12),
         }
 
     def divider(self) -> ft.Divider:
-        return ft.Divider(height=1, color=self.COLORS["border_strong"])
+        return ft.Divider(height=1, color=self.COLORS["border_strong"], thickness=0.5)
 
-    def badge(self, text: str, color: str = None) -> ft.Container:
+    def badge(self, text: str, color: str | None = None) -> ft.Container:
         c = color or self.COLORS["blue"]
         return ft.Container(
-            content=ft.Text(text, size=11, weight=ft.FontWeight.W_500, color=c),
-            padding=ft.Padding(left=8, right=8, top=3, bottom=3),
-            border_radius=self.RADIUS["sm"],
-            bgcolor=ft.Colors.with_opacity(0.10, c),
+            content=self.text(text, size=11, weight=ft.FontWeight.W_400, color=c),
+            padding=ft.Padding(left=6, right=6, top=2, bottom=2),
+            border_radius=self.RADIUS["xs"],
+            bgcolor=ft.Colors.with_opacity(0.08, c),
         )
 
-    def callout(self, text: str, icon=None, color: str = None, variant: str = "default") -> ft.Container:
+    def callout(self, text: str, icon=None, color: str | None = None, variant: str = "default") -> ft.Container:
         c = color or self.COLORS["blue"]
         bg_map = {
-            "default": ft.Colors.with_opacity(0.06, c),
+            "default": ft.Colors.with_opacity(0.04, c),
             "light": self.COLORS["background"],
         }
         controls: list[ft.Control] = []
         if icon:
-            controls.append(ft.Icon(icon, size=18, color=c))
-        controls.append(ft.Text(text, size=14, weight=ft.FontWeight.W_400, color=self.COLORS["text_primary"], selectable=True))
+            controls.append(ft.Icon(icon, size=16, color=c))
+        controls.append(self.text(text, size=13, weight=ft.FontWeight.W_400, color=self.COLORS["text_primary"], selectable=True))
         return ft.Container(
             content=ft.Row(
                 controls=controls,
-                spacing=10,
+                spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.Padding(left=16, right=16, top=12, bottom=12),
-            border_radius=self.RADIUS["lg"],
-            border=ft.Border.all(1, ft.Colors.with_opacity(0.15, c)) if variant == "light" else ft.Border.all(0, ft.Colors.TRANSPARENT),
+            padding=ft.Padding(left=12, right=12, top=10, bottom=10),
+            border_radius=self.RADIUS["sm"],
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.12, c)) if variant == "light" else ft.Border.all(0, ft.Colors.TRANSPARENT),
             bgcolor=bg_map.get(variant, bg_map["default"]),
         )
 
     def page_title(self, text: str) -> ft.Text:
-        return ft.Text(text, size=26, weight=ft.FontWeight.W_700, color=self.COLORS["text_primary"])
+        return self.text(text, size=28, weight=ft.FontWeight.W_500, color=self.COLORS["text_primary"])
 
     def page_subtitle(self, text: str) -> ft.Text:
-        return ft.Text(text, size=14, color=self.COLORS["text_secondary"], weight=ft.FontWeight.W_400)
+        return self.text(text, size=14, color=self.COLORS["text_secondary"], weight=ft.FontWeight.W_400)
 
     def section_title(self, text: str) -> ft.Text:
-        return ft.Text(text, size=15, weight=ft.FontWeight.W_600, color=self.COLORS["text_primary"])
+        return self.text(text, size=13, weight=ft.FontWeight.W_400, color=self.COLORS["text_muted"])
 
     def empty_state(self, icon, title: str, subtitle: str = "") -> ft.Column:
         controls = [
-            ft.Container(height=48),
+            ft.Container(height=32),
             ft.Container(
-                content=ft.Icon(icon, size=36, color=self.COLORS["text_muted"]),
-                width=72,
-                height=72,
-                border_radius=self.RADIUS["lg"],
+                content=ft.Icon(icon, size=28, color=self.COLORS["text_muted"]),
+                width=56,
+                height=56,
+                border_radius=self.RADIUS["md"],
                 bgcolor=self.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
             ),
-            ft.Container(height=16),
-            ft.Text(title, size=16, weight=ft.FontWeight.W_600, color=self.COLORS["text_primary"]),
+            ft.Container(height=12),
+            self.text(title, size=15, weight=ft.FontWeight.W_400, color=self.COLORS["text_primary"]),
         ]
         if subtitle:
             controls.extend([
-                ft.Container(height=6),
-                ft.Text(subtitle, size=13, color=self.COLORS["text_secondary"], weight=ft.FontWeight.W_400),
+                ft.Container(height=4),
+                self.text(subtitle, size=13, color=self.COLORS["text_secondary"], weight=ft.FontWeight.W_400, text_align=ft.TextAlign.CENTER),
             ])
         return ft.Column(
             controls=controls,
@@ -324,26 +349,26 @@ class NotionTheme:
     def error_state(self, title: str, error_msg: str) -> ft.Column:
         return ft.Column(
             controls=[
-                ft.Container(height=48),
+                ft.Container(height=32),
                 ft.Container(
-                    content=ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=32, color=self.COLORS["text_muted"]),
-                    width=64,
-                    height=64,
-                    border_radius=self.RADIUS["lg"],
-                    bgcolor=self.COLORS["hover"],
+                    content=ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=24, color=self.COLORS["error"]),
+                    width=48,
+                    height=48,
+                    border_radius=self.RADIUS["md"],
+                    bgcolor=self.COLORS["red_bg"],
                     alignment=ft.Alignment.CENTER,
                 ),
-                ft.Container(height=16),
-                ft.Text(title, size=17, weight=ft.FontWeight.W_600, color=self.COLORS["text_primary"]),
-                ft.Container(height=8),
-                ft.Container(
-                    content=ft.Text(error_msg, size=13, color=self.COLORS["error"], selectable=True),
-                    padding=self.SPACING["md"],
-                    border_radius=self.RADIUS["lg"],
-                    bgcolor=self.COLORS["background"],
-                ),
                 ft.Container(height=12),
-                ft.Text("请查看日志文件获取详细信息", size=13, color=self.COLORS["text_secondary"]),
+                self.text(title, size=15, weight=ft.FontWeight.W_400, color=self.COLORS["text_primary"]),
+                ft.Container(height=6),
+                ft.Container(
+                    content=self.text(error_msg, size=12, color=self.COLORS["error"], selectable=True),
+                    padding=self.SPACING["md"],
+                    border_radius=self.RADIUS["sm"],
+                    bgcolor=self.COLORS["red_bg"],
+                ),
+                ft.Container(height=8),
+                self.text("请查看日志文件获取详细信息", size=12, color=self.COLORS["text_secondary"]),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -352,7 +377,7 @@ class NotionTheme:
 
     def flet_theme(self) -> ft.Theme:
         return ft.Theme(
-            font_family="'Microsoft YaHei', 'Segoe UI Emoji', '微软雅黑', sans-serif",
+            font_family=self.FONT_FAMILY,
             color_scheme_seed=self.COLORS["text"],
             color_scheme=ft.ColorScheme(
                 primary=self.COLORS["text"],
@@ -364,10 +389,10 @@ class NotionTheme:
                 surface_container_highest=self.COLORS["background"],
             ),
             scrollbar_theme=ft.ScrollbarTheme(
-                thumb_color=ft.Colors.with_opacity(0.25, "#9b9a97"),
+                thumb_color=ft.Colors.with_opacity(0.2, "#9b9a97"),
                 thumb_visibility=False,
                 radius=self.RADIUS["pill"],
-                thickness=5,
+                thickness=4,
             ),
         )
 
@@ -376,8 +401,18 @@ class NotionTheme:
             value=value,
             active_color=self.COLORS["blue"],
             active_track_color=ft.Colors.with_opacity(0.25, self.COLORS["blue"]),
-            inactive_track_color=ft.Colors.with_opacity(0.15, self.COLORS["text_muted"]),
+            inactive_track_color=ft.Colors.with_opacity(0.12, self.COLORS["text_muted"]),
             on_change=on_change,
+        )
+
+    def text(self, value: str, size: int = 14, color: str | None = None, weight=None, **kwargs) -> ft.Text:
+        return ft.Text(
+            value,
+            size=size,
+            color=color or self.COLORS["text_primary"],
+            font_family=self.FONT_FAMILY,
+            weight=weight or ft.FontWeight.W_400,
+            **kwargs
         )
 
 

@@ -9,15 +9,15 @@ def create_settings_page(page: ft.Page) -> ft.Column:
     appearance_section = ft.Container(
         content=ft.Column(
             controls=[
-                ft.Text(
+                theme.text(
                     "外观",
-                    size=12,
-                    weight=ft.FontWeight.W_600,
+                    size=11,
+                    weight=ft.FontWeight.W_400,
                     color=theme.COLORS["text_muted"],
                 ),
-                ft.Container(height=10),
+                ft.Container(height=8),
                 _build_settings_row(
-                    icon=ft.Icons.DARK_MODE_ROUNDED,
+                    icon=ft.Icons.DARK_MODE_OUTLINED,
                     title="深色模式",
                     subtitle="已关闭",
                     trailing=ft.Container(),
@@ -30,31 +30,31 @@ def create_settings_page(page: ft.Page) -> ft.Column:
                     trailing=ft.Container(
                         content=ft.Row(
                             controls=[
-                                _color_dot(theme.COLORS["text"]),
+                                _color_dot(theme.COLORS["text_primary"]),
                                 _color_dot(theme.COLORS["blue"]),
                                 _color_dot(theme.COLORS["purple"]),
                             ],
-                            spacing=6,
+                            spacing=5,
                         ),
                     ),
                 ),
             ],
             spacing=0,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
     about_section = ft.Container(
         content=ft.Column(
             controls=[
-                ft.Text(
+                theme.text(
                     "关于",
-                    size=12,
-                    weight=ft.FontWeight.W_600,
+                    size=11,
+                    weight=ft.FontWeight.W_400,
                     color=theme.COLORS["text_muted"],
                 ),
-                ft.Container(height=10),
+                ft.Container(height=8),
                 _build_settings_row(
                     icon=ft.Icons.INFO_OUTLINE_ROUNDED,
                     title="版本",
@@ -78,32 +78,32 @@ def create_settings_page(page: ft.Page) -> ft.Column:
             ],
             spacing=0,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
     return ft.Column(
         controls=[
-            ft.Container(height=8),
+            ft.Container(height=4),
             theme.page_title("设置"),
             ft.Container(height=4),
             theme.page_subtitle("自定义你的应用外观和偏好"),
-            ft.Container(height=24),
+            ft.Container(height=20),
             appearance_section,
-            ft.Container(height=16),
+            ft.Container(height=12),
             about_section,
-            ft.Container(height=24),
+            ft.Container(height=20),
             ft.Container(
                 content=ft.Row(
                     controls=[
-                        ft.Icon(ft.Icons.AUTO_AWESOME_ROUNDED, size=14, color=theme.COLORS["text_muted"]),
-                        ft.Text(
+                        ft.Icon(ft.Icons.AUTO_AWESOME_ROUNDED, size=12, color=theme.COLORS["text_muted"]),
+                        theme.text(
                             "Notion Style Design · Inspired by Notion",
                             size=11,
                             color=theme.COLORS["text_muted"],
                         ),
                     ],
-                    spacing=7,
+                    spacing=6,
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 alignment=ft.Alignment.CENTER,
@@ -125,34 +125,34 @@ def _build_settings_row(
         content=ft.Row(
             controls=[
                 ft.Container(
-                    content=ft.Icon(icon, size=18, color=theme.COLORS["text"]),
-                    width=34,
-                    height=34,
+                    content=ft.Icon(icon, size=16, color=theme.COLORS["text_secondary"]),
+                    width=30,
+                    height=30,
                     border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     bgcolor=theme.COLORS["hover"],
                     alignment=ft.Alignment.CENTER,
                 ),
                 ft.Column(
                     controls=[
-                        ft.Text(title, size=14, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
-                        ft.Text(subtitle, size=12, color=theme.COLORS["text_secondary"]),
+                        theme.text(title, size=13, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
+                        theme.text(subtitle, size=12, color=theme.COLORS["text_muted"]),
                     ],
-                    spacing=2,
+                    spacing=1,
                     expand=True,
                 ),
                 trailing,
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=12,
+            spacing=10,
         ),
-        padding=ft.Padding(top=10, bottom=10, left=4, right=4),
+        padding=ft.Padding(top=8, bottom=8, left=2, right=2),
     )
 
 
 def _color_dot(color: str) -> ft.Container:
     return ft.Container(
-        width=18,
-        height=18,
+        width=14,
+        height=14,
         border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
         bgcolor=color,
         border=ft.Border.all(1, theme.COLORS["border_strong"]),

@@ -27,8 +27,8 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                 theme.page_title("照片墙"),
                 ft.Container(expand=True),
                 ft.Container(
-                    content=ft.Text(f"共 {total_image_count} 张", size=12, color=theme.COLORS["text_secondary"], weight=ft.FontWeight.W_500),
-                    padding=ft.Padding(left=10, right=10, top=6, bottom=6),
+                    content=theme.text(f"共 {total_image_count} 张", size=12, color=theme.COLORS["text_secondary"], weight=ft.FontWeight.W_400),
+                    padding=ft.Padding(left=8, right=8, top=4, bottom=4),
                     border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     bgcolor=theme.COLORS["background"],
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
@@ -43,8 +43,8 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
         runs_count=4,
         max_extent=240,
         child_aspect_ratio=1.0,
-        spacing=10,
-        run_spacing=10,
+        spacing=8,
+        run_spacing=8,
     )
 
     if http_client:
@@ -58,16 +58,16 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
             def _show_img(e, url=img_url):
                 dlg = ft.AlertDialog(
                     modal=False,
-                    title=ft.Text("查看大图"),
+                    title=theme.text("查看大图"),
                     content=ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT),
                 )
                 page.show_dialog(dlg)
 
             status_badge = ft.Container(
-                content=ft.Text("", size=10, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                content=theme.text("", size=10, color="#FFFFFF", weight=ft.FontWeight.W_400),
                 bgcolor=ft.Colors.TRANSPARENT,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
-                padding=ft.Padding(left=5, right=5, top=3, bottom=3),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
+                padding=ft.Padding(left=4, right=4, top=2, bottom=2),
                 visible=False,
                 alignment=ft.Alignment.TOP_RIGHT,
             )
@@ -77,7 +77,7 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                 fit=ft.BoxFit.COVER,
                 width=220,
                 height=220,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                 error_content=ft.Stack(
                     controls=[
                         ft.Container(
@@ -86,12 +86,12 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                             height=220,
                             alignment=ft.Alignment.CENTER,
                             bgcolor=theme.COLORS["surface"],
-                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                         ),
                         ft.Container(
-                            content=ft.Text("显示失败", size=10, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                            content=theme.text("显示失败", size=10, color="#FFFFFF", weight=ft.FontWeight.W_400),
                             bgcolor=theme.COLORS["warning"],
-                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                             padding=ft.Padding(left=5, right=5, top=3, bottom=3),
                             alignment=ft.Alignment.TOP_RIGHT,
                             margin=ft.Margin(top=6, right=6, left=0, bottom=0),
@@ -108,7 +108,7 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                         controls=[
                             ft.Container(
                                 content=img_widget,
-                                border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                                 border=ft.Border.all(1, theme.COLORS["border_strong"]),
                                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                             ),
@@ -118,15 +118,15 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                                 padding=ft.Padding(top=6, right=6, left=0, bottom=0),
                             ),
                             ft.Container(
-                                bgcolor=ft.Colors.with_opacity(0.35, "#000000"),
+                                bgcolor=ft.Colors.with_opacity(0.3, "#000000"),
                                 border_radius=0,
                                 alignment=ft.Alignment.BOTTOM_CENTER,
                                 padding=ft.Padding(left=8, right=8, top=6, bottom=6),
                                 content=ft.Row(
                                     controls=[
-                                        ft.Icon(ft.Icons.ZOOM_IN_ROUNDED, size=14, color="#FFFFFF"),
-                                        ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=14, color="#FFFFFF"),
-                                        ft.Icon(ft.Icons.CONTENT_COPY_ROUNDED, size=14, color="#FFFFFF"),
+                                        ft.Icon(ft.Icons.ZOOM_IN_ROUNDED, size=12, color="#FFFFFF"),
+                                        ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=12, color="#FFFFFF"),
+                                        ft.Icon(ft.Icons.CONTENT_COPY_ROUNDED, size=12, color="#FFFFFF"),
                                     ],
                                     spacing=10,
                                     alignment=ft.MainAxisAlignment.CENTER,
@@ -140,14 +140,14 @@ def build_image_viewer(page: ft.Page, messages: list[Message], on_save_image=Non
                         height=220,
                     ),
                     items=[
-                        ft.PopupMenuItem(content=ft.Text("复制链接", size=13), on_click=lambda e, url=img_url: copy_to_clipboard(url)),
+                        ft.PopupMenuItem(content=theme.text("复制链接", size=13), on_click=lambda e, url=img_url: copy_to_clipboard(url)),
                         ft.PopupMenuItem(
-                            content=ft.Text("保存图片", size=13),
+                            content=theme.text("保存图片", size=13),
                             on_click=lambda e, url=img_url, t=msg.time: (
                                 on_save_image(url, str(t) if t else "unknown") if on_save_image else None
                             ),
                         ),
-                        ft.PopupMenuItem(content=ft.Text("查看大图", size=13), on_click=_show_img),
+                        ft.PopupMenuItem(content=theme.text("查看大图", size=13), on_click=_show_img),
                     ],
                     tooltip="图片操作",
                 ),

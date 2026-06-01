@@ -140,31 +140,26 @@ def _create_detail_download_impl(
                             controls=[
                                 ft.Icon(
                                     ft.Icons.DATA_OBJECT_ROUNDED,
-                                    size=20,
+                                    size=18,
                                     color=theme.COLORS["blue"],
                                 ),
-                                ft.Text(
-                                    "数据统计",
-                                    size=15,
-                                    weight=ft.FontWeight.W_600,
-                                    color=theme.COLORS["text_primary"],
-                                ),
+                                theme.section_title("数据统计"),
                             ],
                             spacing=8,
                         ),
                         ft.Container(height=12),
-                        ft.Text(
+                        theme.text(
                             ref=progress_text,
                             size=13,
-                            color=theme.COLORS["text_secondary"],
+                            color=theme.COLORS["text_muted"],
                         ),
                     ],
                     spacing=0,
                 ),
                 padding=theme.SPACING["xl"],
-                **theme.card(radius="lg"),
+                **theme.card(radius="md"),
             ),
-            ft.Container(height=16),
+            ft.Container(height=12),
             ft.Container(
                 content=ft.Column(
                     controls=[
@@ -172,15 +167,10 @@ def _create_detail_download_impl(
                             controls=[
                                 ft.Icon(
                                     ft.Icons.DOWNLOAD_ROUNDED,
-                                    size=20,
+                                    size=18,
                                     color=theme.COLORS["teal"],
                                 ),
-                                ft.Text(
-                                    "下载进度",
-                                    size=15,
-                                    weight=ft.FontWeight.W_600,
-                                    color=theme.COLORS["text_primary"],
-                                ),
+                                theme.section_title("下载进度"),
                             ],
                             spacing=8,
                         ),
@@ -188,22 +178,22 @@ def _create_detail_download_impl(
                         ft.ProgressBar(
                             ref=progress_bar,
                             value=0,
-                            bgcolor=theme.COLORS["hover"],
+                            bgcolor=theme.COLORS["border_strong"],
                             color=theme.COLORS["teal"],
                         ),
                         ft.Container(height=8),
-                        ft.Text(
+                        theme.text(
                             ref=status_text,
                             size=12,
-                            color=theme.COLORS["text_secondary"],
+                            color=theme.COLORS["text_muted"],
                         ),
                     ],
                     spacing=0,
                 ),
                 padding=theme.SPACING["xl"],
-                **theme.card(radius="lg"),
+                **theme.card(radius="md"),
             ),
-            ft.Container(height=16),
+            ft.Container(height=12),
             ft.Row(
                 controls=[
                     ft.Button(
@@ -211,7 +201,7 @@ def _create_detail_download_impl(
                         content=ft.Row(
                             [
                                 ft.Icon(ft.Icons.PLAY_ARROW_ROUNDED, size=16),
-                                ft.Text("开始补全", size=13),
+                                theme.text("开始补全", size=13),
                             ],
                             spacing=8,
                         ),
@@ -223,7 +213,7 @@ def _create_detail_download_impl(
                         content=ft.Row(
                             [
                                 ft.Icon(ft.Icons.RESTORE_ROUNDED, size=16),
-                                ft.Text("重置进度", size=13),
+                                theme.text("重置进度", size=13),
                             ],
                             spacing=8,
                         ),
@@ -233,7 +223,7 @@ def _create_detail_download_impl(
                 ],
                 spacing=12,
             ),
-            ft.Container(height=16),
+            ft.Container(height=12),
             theme.callout(
                 "提示：每次请求间隔 1.5 秒以避免触发限流。支持断点续传，可随时停止并继续。",
                 icon=ft.Icons.INFO_OUTLINE_ROUNDED,

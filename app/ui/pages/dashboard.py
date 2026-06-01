@@ -21,7 +21,7 @@ def create_dashboard(qzone_data: QzoneData, on_open_dir=None, on_download_detail
 def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_details=None) -> ft.Column:
     user = qzone_data.now_login_user
     if not user:
-        return ft.Column([ft.Text("请先登录", size=20)], expand=True)
+        return ft.Column([theme.text("请先登录", size=20)], expand=True)
 
     says_count = len(qzone_data.user_says)
     leaves_count = len(qzone_data.leaves)
@@ -42,9 +42,9 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
 
     stats_row = ft.Row(
         controls=[
-            _build_stat_card("说说", str(says_count), ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, theme.COLORS["blue"]),
-            _build_stat_card("留言", str(leaves_count), ft.Icons.FORUM_OUTLINED, theme.COLORS["teal"]),
-            _build_stat_card("好友", str(friends_count), ft.Icons.PEOPLE_OUTLINE_ROUNDED, theme.COLORS["purple"]),
+            _build_stat_card("说说", str(says_count), ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, theme.COLORS["blue"], theme.COLORS["blue_bg"]),
+            _build_stat_card("留言", str(leaves_count), ft.Icons.FORUM_OUTLINED, theme.COLORS["teal"], theme.COLORS["teal_bg"]),
+            _build_stat_card("好友", str(friends_count), ft.Icons.PEOPLE_OUTLINE_ROUNDED, theme.COLORS["purple"], theme.COLORS["purple_bg"]),
         ],
         spacing=12,
         expand=True,
@@ -56,33 +56,32 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
                 ft.Container(
                     content=ft.Image(
                         src=user.avatar_url,
-                        width=44,
-                        height=44,
+                        width=36,
+                        height=36,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                         error_content=ft.Container(
-                            content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=22, color=theme.COLORS["text_muted"]),
-                            width=44,
-                            height=44,
+                            content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=18, color=theme.COLORS["text_muted"]),
+                            width=36,
+                            height=36,
                             alignment=ft.Alignment.CENTER,
                             bgcolor=theme.COLORS["background"],
-                            border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                         ),
                     ),
-                    width=46,
-                    height=46,
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                    width=38,
+                    height=38,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     bgcolor=theme.COLORS["background"],
                     alignment=ft.Alignment.CENTER,
-                    border=ft.Border.all(1, theme.COLORS["border_strong"]),
                 ),
                 ft.Column(
                     controls=[
-                        ft.Text("你好！", size=13, color=theme.COLORS["text_secondary"]),
-                        ft.Text(user.username, size=20, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                        theme.text("你好！", size=12, color=theme.COLORS["text_muted"]),
+                        theme.text(user.username, size=18, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=2,
+                    spacing=1,
                     expand=True,
                 ),
                 ft.Column(
@@ -96,64 +95,64 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
                 ),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=14,
+            spacing=12,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
     interaction_card = ft.Container(
         content=ft.Column(
             controls=[
                 theme.section_title("空间交互统计"),
-                ft.Container(height=14),
+                ft.Container(height=12),
                 _build_stat_row("你发布了", f"{says_count} 条说说"),
                 _build_stat_row("收到了", f"{leaves_count} 条留言"),
                 _build_stat_row("与", f"{friends_count} 个人有过空间交互"),
                 _build_stat_row("和你交互最多的是", f"@{top_user_name}，共 {top_user_count} 次"),
             ],
-            spacing=10,
+            spacing=8,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
     rank_card = ft.Container(
         content=ft.Column(
             controls=[
                 theme.section_title("好友交互排行榜"),
-                ft.Container(height=14),
+                ft.Container(height=12),
             ]
             + [
                 _build_rank_item(idx + 1, item[0], item[1])
                 for idx, item in enumerate(qzone_data.most_interactive_users[:10])
             ],
             scroll=ft.ScrollMode.AUTO,
-            spacing=8,
+            spacing=6,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
-    first_post_content = qzone_data.user_says[-1].content if qzone_data.user_says else "无"
+    first_post_content = qzone_data.user_says[-1].content or "无" if qzone_data.user_says else "无"
     first_post_card = ft.Container(
         content=ft.Column(
             controls=[
                 theme.section_title("第一条说说"),
-                ft.Container(height=12),
-                ft.Text(f"发布于: {first_say_time or '未知'}", size=12, color=theme.COLORS["text_secondary"]),
-                ft.Container(height=8),
+                ft.Container(height=10),
+                theme.text(f"发布于: {first_say_time or '未知'}", size=12, color=theme.COLORS["text_muted"]),
+                ft.Container(height=6),
                 ft.Container(
-                    content=ft.Text(first_post_content[:300] + ("..." if len(first_post_content) > 300 else ""), size=14, color=theme.COLORS["text_primary"], selectable=True),
+                    content=theme.text(first_post_content[:300] + ("..." if len(first_post_content) > 300 else ""), size=13, color=theme.COLORS["text_primary"], selectable=True),
                     padding=theme.SPACING["md"],
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     bgcolor=theme.COLORS["background"],
                 ),
             ],
-            spacing=10,
+            spacing=8,
         ),
-        padding=theme.SPACING["xl"],
-        **theme.card(radius="lg"),
+        padding=theme.SPACING["lg"],
+        **theme.card(radius="md"),
     )
 
     controls = [
@@ -167,7 +166,7 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
     ]
 
     if on_open_dir or on_download_details:
-        controls.append(ft.Container(height=16))
+        controls.append(ft.Container(height=12))
         action_buttons = []
         if on_download_details:
             action_buttons.append(
@@ -175,9 +174,9 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
                     content=ft.Row(
                         [
                             ft.Icon(ft.Icons.DOWNLOAD_ROUNDED, size=14),
-                            ft.Text("补全截断内容", size=13),
+                            theme.text("补全截断内容", size=13),
                         ],
-                        spacing=8,
+                        spacing=6,
                     ),
                     on_click=on_download_details,
                     **theme.button_primary(),
@@ -189,9 +188,9 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
                     content=ft.Row(
                         [
                             ft.Icon(ft.Icons.FOLDER_OPEN_ROUNDED, size=14),
-                            ft.Text("打开下载目录", size=13),
+                            theme.text("打开下载目录", size=13),
                         ],
-                        spacing=8,
+                        spacing=6,
                     ),
                     on_click=on_open_dir,
                     **theme.button_secondary(),
@@ -201,44 +200,44 @@ def _create_dashboard_impl(qzone_data: QzoneData, on_open_dir=None, on_download_
             ft.Row(
                 controls=action_buttons,
                 alignment=ft.MainAxisAlignment.CENTER,
-                spacing=12,
+                spacing=10,
             )
         )
 
     return ft.Column(controls=controls, expand=True, scroll=ft.ScrollMode.AUTO)
 
 
-def _build_stat_card(title: str, value: str, icon, color: str) -> ft.Container:
+def _build_stat_card(title: str, value: str, icon, color: str, bg_color: str) -> ft.Container:
     return ft.Container(
         content=ft.Column(
             controls=[
                 ft.Container(
-                    content=ft.Icon(icon, size=22, color=color),
-                    width=42,
-                    height=42,
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
-                    bgcolor=ft.Colors.with_opacity(0.08, color),
+                    content=ft.Icon(icon, size=18, color=color),
+                    width=36,
+                    height=36,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                    bgcolor=bg_color,
                     alignment=ft.Alignment.CENTER,
                 ),
-                ft.Container(height=10),
-                ft.Text(value, size=28, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
-                ft.Text(title, size=12, color=theme.COLORS["text_secondary"]),
+                ft.Container(height=8),
+                theme.text(value, size=24, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
+                theme.text(title, size=12, color=theme.COLORS["text_muted"]),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=2,
         ),
-        padding=theme.SPACING["xl"],
+        padding=theme.SPACING["lg"],
         expand=True,
-        **theme.card(radius="lg"),
+        **theme.card(radius="md"),
     )
 
 
 def _build_stat_row(label: str, value: str) -> ft.Row:
     return ft.Row(
         controls=[
-            ft.Text(label, size=13, color=theme.COLORS["text_secondary"]),
-            ft.Text(value, size=13, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
+            theme.text(label, size=13, color=theme.COLORS["text_secondary"]),
+            theme.text(value, size=13, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
         ],
         spacing=6,
     )
@@ -247,10 +246,10 @@ def _build_stat_row(label: str, value: str) -> ft.Row:
 def _build_info_item(label: str, value: str) -> ft.Column:
     return ft.Column(
         controls=[
-            ft.Text(label, size=11, color=theme.COLORS["text_muted"]),
-            ft.Text(value, size=13, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
+            theme.text(label, size=11, color=theme.COLORS["text_muted"]),
+            theme.text(value, size=13, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
         ],
-        spacing=2,
+        spacing=1,
     )
 
 
@@ -264,46 +263,45 @@ def _build_rank_item(rank: int, user_data, count: int) -> ft.Row:
     return ft.Row(
         controls=[
             ft.Container(
-                content=ft.Text(str(rank), size=11, weight=ft.FontWeight.W_700, color="#FFFFFF"),
-                width=24,
-                height=24,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                content=theme.text(str(rank), size=10, weight=ft.FontWeight.W_400, color="#FFFFFF"),
+                width=20,
+                height=20,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                 bgcolor=rank_color,
                 alignment=ft.Alignment.CENTER,
             ),
             ft.Container(
                 content=ft.Image(
                     src=f"https://q1.qlogo.cn/g?b=qq&nk={user_uin}&s=100" if user_uin else "",
-                    width=32,
-                    height=32,
+                    width=28,
+                    height=28,
                     fit=ft.BoxFit.COVER,
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     error_content=ft.Container(
-                        content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=16, color=theme.COLORS["text_muted"]),
-                        width=32,
-                        height=32,
+                        content=ft.Icon(ft.Icons.PERSON_OUTLINE_ROUNDED, size=14, color=theme.COLORS["text_muted"]),
+                        width=28,
+                        height=28,
                         alignment=ft.Alignment.CENTER,
                         bgcolor=theme.COLORS["background"],
-                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     ),
                 ),
-                width=34,
-                height=34,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                width=30,
+                height=30,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=theme.COLORS["background"],
                 alignment=ft.Alignment.CENTER,
-                border=ft.Border.all(1, theme.COLORS["border_strong"]),
             ),
             ft.Column(
                 controls=[
-                    ft.Text(f"@{user_name}", size=13, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
-                    ft.Text(f"交互 {count} 次", size=11, color=theme.COLORS["text_secondary"]),
+                    theme.text(f"@{user_name}", size=13, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
+                    theme.text(f"交互 {count} 次", size=11, color=theme.COLORS["text_muted"]),
                 ],
-                spacing=2,
+                spacing=1,
             ),
             ft.Container(expand=True),
             theme.badge(f"{count}", rank_color),
         ],
-        spacing=10,
+        spacing=8,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )

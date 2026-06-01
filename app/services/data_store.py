@@ -80,6 +80,8 @@ class DataStore:
 
     def _dict_to_message(self, data: dict) -> Message:
         """从字典反序列化为 Message 对象。"""
+        if not isinstance(data, dict):
+            return Message()
         user_data = data.get("user")
         user = None
         if user_data:
@@ -118,6 +120,8 @@ class DataStore:
 
     def _dict_to_comment(self, data: dict) -> Comment:
         """从字典反序列化为 Comment 对象。"""
+        if not isinstance(data, dict):
+            return Comment()
         user_data = data.get("user")
         user = None
         if user_data:
@@ -148,6 +152,8 @@ class DataStore:
 
     def _dict_to_video(self, data: dict) -> Video:
         """从字典反序列化为 Video 对象。"""
+        if not isinstance(data, dict):
+            return Video()
         return Video(
             url=data.get("url", ""),
             title=data.get("title", ""),
@@ -186,8 +192,17 @@ class DataStore:
                 ],
             }
 
-            with open(self._data_file, "w", encoding="utf-8") as f:
-                json.dump(save_data, f, ensure_ascii=False, indent=2)
+            tmp_file = self._data_file + ".tmp"
+            try:
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(save_data, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_file, self._data_file)
+            except Exception:
+                if os.path.exists(tmp_file):
+                    os.remove(tmp_file)
+                raise
 
             log(f"[存储] 数据已保存到 {self._data_file} ({len(data.messages)} 条消息)", "success")
             return True
@@ -228,6 +243,7 @@ class DataStore:
                     link=f.get("link", ""),
                 )
                 for f in data.get("friends", [])
+                if isinstance(f, dict)
             ]
 
             saved_at = data.get("saved_at", "未知")

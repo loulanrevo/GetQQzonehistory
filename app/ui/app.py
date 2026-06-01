@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import os
-import platform
-import subprocess
 import traceback
 from typing import Optional
+
+import asyncio
 
 import flet as ft
 import httpx
@@ -23,32 +23,18 @@ from app.ui.pages.pictures import create_pictures_page
 from app.ui.pages.settings import create_settings_page
 from app.ui.pages.welcome import WelcomePage
 from app.ui.theme import theme
-from app.utils.file_utils import create_user_dir, save_image, save_video
+from app.utils.file_utils import create_user_dir, open_path, save_image, save_video
 from app.utils.image_cache import ImageCache
 from app.utils.logger import log, set_ui_refs, log_section, log_step, log_error_with_trace, log_progress, log_data_stats
 
 
-def _open_path(path: str):
-    """跨平台打开文件/目录路径"""
-    try:
-        if platform.system() == "Windows":
-            os.startfile(path)
-        elif platform.system() == "Darwin":
-            subprocess.run(["open", path], check=False)
-        else:
-            subprocess.run(["xdg-open", path], check=False)
-    except Exception as e:
-        log(f"打开路径失败: {e}", "error")
-
-
 class QzoneApp:
     NAV_ITEMS = [
-        {"icon": ft.Icons.CLOUD_DOWNLOAD_ROUNDED, "label": "获取内容", "data": "GetContent"},
+        {"icon": ft.Icons.CLOUD_DOWNLOAD_OUTLINED, "label": "扫描二维码登录", "data": "GetContent"},
         {"icon": ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, "label": "说说", "data": "User"},
         {"icon": ft.Icons.FORUM_OUTLINED, "label": "留言", "data": "Leave"},
         {"icon": ft.Icons.PEOPLE_OUTLINE_ROUNDED, "label": "好友", "data": "Friends"},
-        {"icon": ft.Icons.SHARE_ROUNDED, "label": "转发", "data": "Forward"},
-        {"icon": ft.Icons.MORE_HORIZ_ROUNDED, "label": "其他", "data": "Other"},
+        {"icon": ft.Icons.SHARE_OUTLINED, "label": "转发", "data": "Forward"},
         {"icon": ft.Icons.PHOTO_LIBRARY_OUTLINED, "label": "照片墙", "data": "Pictures"},
         {"icon": ft.Icons.ARTICLE_OUTLINED, "label": "Hexo转换", "data": "LocalFiles"},
     ]
@@ -90,20 +76,20 @@ class QzoneApp:
                 ft.Container(
                     content=self.content_area,
                     expand=True,
-                    padding=ft.Padding(left=12, top=20, right=20, bottom=16),
+                    padding=ft.Padding(left=0, top=0, right=0, bottom=0),
                 ),
             ],
             expand=True,
             spacing=0,
         )
 
-        log_text = ft.Text(ref=self.log_ref, size=11, color=theme.COLORS["text_muted"])
+        log_text = theme.text(value="", ref=self.log_ref, size=11, color=theme.COLORS["text_muted"])
         bottom_bar = ft.Container(
             content=log_text,
-            padding=ft.Padding(left=32, right=32, top=8, bottom=8),
-            bgcolor=theme.COLORS["background"],
+            padding=ft.Padding(left=24, right=24, top=6, bottom=6),
+            bgcolor=theme.COLORS["surface"],
             border=ft.Border(
-                top=ft.BorderSide(1, theme.COLORS["border_strong"]),
+                top=ft.BorderSide(0.5, theme.COLORS["border_strong"]),
                 left=ft.BorderSide(0, ft.Colors.TRANSPARENT),
                 right=ft.BorderSide(0, ft.Colors.TRANSPARENT),
                 bottom=ft.BorderSide(0, ft.Colors.TRANSPARENT),
@@ -129,7 +115,7 @@ class QzoneApp:
                 return
             remaining = total - elapsed
             self.welcome_page.update_countdown(remaining, total)
-            await __import__('asyncio').sleep(interval)
+            await asyncio.sleep(interval)
             elapsed += interval
         if self.welcome_page and not self.welcome_page._cancelled:
             if not self.qzone_data.now_login_user:
@@ -146,14 +132,14 @@ class QzoneApp:
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icon(item["icon"], size=17),
-                            ft.Text(item["label"], size=13),
+                            ft.Icon(item["icon"], size=16),
+                            theme.text(item["label"], size=13),
                         ],
-                        spacing=10,
+                        spacing=8,
                     ),
                     on_click=self._on_tab_click,
                     data=item["data"],
-                    width=200,
+                    width=196,
                     **theme.sidebar_item(item["data"] == self.active_tab_data),
                 )
             )
@@ -161,68 +147,75 @@ class QzoneApp:
         self.tabs = ft.Column(
             controls=nav_controls,
             alignment=ft.MainAxisAlignment.START,
-            spacing=2,
+            spacing=1,
         )
 
         bottom_controls = ft.Column(
             controls=[
-                theme.divider(),
-                ft.Container(height=8),
+                ft.Container(height=4),
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icon(ft.Icons.SETTINGS_ROUNDED, size=17),
-                            ft.Text("设置", size=13),
+                            ft.Icon(ft.Icons.SETTINGS_OUTLINED, size=16),
+                            theme.text("设置", size=13),
                         ],
-                        spacing=10,
+                        spacing=8,
                     ),
                     on_click=self._on_tab_click,
                     data="Settings",
-                    width=200,
+                    width=196,
                     **theme.sidebar_item(False),
                 ),
                 ft.Button(
                     content=ft.Row(
                         [
-                            ft.Icon(ft.Icons.LOGOUT_ROUNDED, size=17),
-                            ft.Text("退出登录", size=13, color=theme.COLORS["error"]),
+                            ft.Icon(ft.Icons.LOGOUT_ROUNDED, size=16),
+                            theme.text("退出登录", size=13, color=theme.COLORS["error"]),
                         ],
-                        spacing=10,
+                        spacing=8,
                     ),
                     on_click=self._on_tab_click,
                     data="Logout",
-                    width=200,
+                    width=196,
                     **theme.button_danger(),
                 ),
             ],
-            spacing=2,
+            spacing=1,
         )
 
         self.sidebar = ft.Container(
             content=ft.Column(
                 controls=[
                     self.user_info_section,
-                    ft.Container(height=16),
-                    theme.divider(),
-                    ft.Container(height=10),
+                    ft.Container(height=12),
+                    ft.Container(
+                        content=theme.text(
+                            "导航",
+                            size=11,
+                            weight=ft.FontWeight.W_400,
+                            color=theme.COLORS["text_muted"],
+                        ),
+                        padding=ft.Padding(left=10, top=0, right=10, bottom=4),
+                    ),
                     ft.Container(
                         content=self.tabs,
                         expand=True,
                     ),
+                    theme.divider(),
                     bottom_controls,
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=0,
             ),
-            width=236,
-            bgcolor=theme.COLORS["background"],
+            width=220,
+            bgcolor=theme.COLORS["surface"],
             border=ft.Border(
                 top=ft.BorderSide(0, ft.Colors.TRANSPARENT),
                 left=ft.BorderSide(0, ft.Colors.TRANSPARENT),
-                right=ft.BorderSide(1, theme.COLORS["border_strong"]),
+                right=ft.BorderSide(0.5, theme.COLORS["border_strong"]),
                 bottom=ft.BorderSide(0, ft.Colors.TRANSPARENT),
             ),
-            padding=ft.Padding(top=16, bottom=16, left=14, right=14),
+            padding=ft.Padding(top=16, bottom=12, left=10, right=10),
         )
 
     def _build_user_info(self) -> ft.Container:
@@ -234,31 +227,29 @@ class QzoneApp:
             avatar = ft.Container(
                 content=ft.Image(
                         src=logo_path,
-                        width=40,
-                        height=40,
+                        width=28,
+                        height=28,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     ),
-                    width=42,
-                    height=42,
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
-                bgcolor=theme.COLORS["surface"],
+                    width=28,
+                    height=28,
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
-                border=ft.Border.all(1, theme.COLORS["border_strong"]),
             )
         else:
             avatar = ft.Container(
                 content=ft.Icon(
                     ft.Icons.PERSON_OUTLINE_ROUNDED,
-                    size=22,
+                    size=16,
                     color=theme.COLORS["text_muted"],
                 ),
-                width=42,
-                height=42,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                width=28,
+                height=28,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
-                border=ft.Border.all(1, theme.COLORS["border_strong"]),
             )
 
         return ft.Container(
@@ -267,26 +258,26 @@ class QzoneApp:
                     avatar,
                     ft.Column(
                         controls=[
-                            ft.Text(
-                                "未登录",
-                                size=14,
-                                weight=ft.FontWeight.W_600,
-                                color=theme.COLORS["text_primary"],
-                            ),
-                            ft.Text(
+                            theme.text(
+                        "未登录",
+                        size=13,
+                        weight=ft.FontWeight.W_400,
+                        color=theme.COLORS["text_primary"],
+                    ),
+                            theme.text(
                                 "QQ空间历史获取",
                                 size=11,
                                 color=theme.COLORS["text_muted"],
                             ),
                         ],
                         alignment=ft.MainAxisAlignment.CENTER,
-                        spacing=2,
+                        spacing=1,
                     ),
                 ],
-                spacing=10,
+                spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.Padding(top=4, bottom=4, left=4, right=4),
+            padding=ft.Padding(top=4, bottom=4, left=6, right=6),
         )
 
     def _build_content_area(self):
@@ -298,7 +289,7 @@ class QzoneApp:
             content=self.welcome_page.build(),
             expand=True,
             bgcolor=theme.COLORS["background"],
-            padding=ft.Padding(left=32, top=28, right=32, bottom=28),
+            padding=ft.Padding(left=40, top=32, right=40, bottom=32),
         )
 
     def _on_jump_to_login(self):
@@ -326,19 +317,19 @@ class QzoneApp:
                 if isinstance(avatar_container, ft.Container):
                     avatar_container.content = ft.Image(
                         src=user.avatar_url,
-                        width=40,
-                        height=40,
+                        width=28,
+                        height=28,
                         fit=ft.BoxFit.COVER,
-                        border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                     )
                 if isinstance(info_col, ft.Column) and len(info_col.controls) >= 2:
-                    info_col.controls[0] = ft.Text(
+                    info_col.controls[0] = theme.text(
                         user.username,
-                        size=14,
-                        weight=ft.FontWeight.W_600,
+                        size=13,
+                        weight=ft.FontWeight.W_400,
                         color=theme.COLORS["text_primary"],
                     )
-                    info_col.controls[1] = ft.Text(
+                    info_col.controls[1] = theme.text(
                         f"QQ: {user.uin}",
                         size=11,
                         color=theme.COLORS["text_muted"],
@@ -364,7 +355,7 @@ class QzoneApp:
         if not self.qzone_data.now_login_user:
             log("请先登录后再查看此页面", "warning")
             self.content_area.content = theme.empty_state(
-                ft.Icon(ft.Icons.LOGIN_ROUNDED),
+                ft.Icons.LOGIN_ROUNDED,
                 "请先登录",
                 "点击左侧「获取内容」进行登录",
             )
@@ -379,8 +370,6 @@ class QzoneApp:
             self._show_friends()
         elif data == "Forward":
             self._show_messages("转发列表", self.qzone_data.forwards)
-        elif data == "Other":
-            self._show_messages("其他列表", self.qzone_data.others)
         elif data == "Pictures":
             self._show_pictures()
         elif data == "LocalFiles":
@@ -391,6 +380,14 @@ class QzoneApp:
             btn = self.tabs.controls[i]
             if isinstance(btn, ft.Button):
                 btn.style = theme.sidebar_item(item["data"] == self.active_tab_data)["style"]
+        self.tabs.update()
+
+    def _update_login_button_state(self):
+        btn = self.tabs.controls[0]
+        if isinstance(btn, ft.Button):
+            is_logged_in = self.qzone_data.now_login_user is not None
+            btn.disabled = is_logged_in
+            btn.opacity = 0.5 if is_logged_in else 1.0
         self.tabs.update()
 
     def _show_login(self):
@@ -411,13 +408,15 @@ class QzoneApp:
 
             login_uin = _extract_uin(cookies)
 
-            # 确保用户目录存在
+            if not self.qzone_data.now_login_user:
+                log("[错误] 登录用户信息缺失，无法继续获取数据", "error")
+                return
+
             if self.qzone_data.now_login_user:
                 self.qzone_data.save_path = create_user_dir(self.qzone_data.now_login_user.uin)
                 if self.qzone_data.save_path:
                     ImageCache.set_user_cache_dir(self.qzone_data.save_path)
 
-            # 初始化增量下载器
             downloader = None
             if self.qzone_data.save_path:
                 downloader = IncrementalDownloader(self.qzone_data.save_path, login_uin)
@@ -460,10 +459,10 @@ class QzoneApp:
             if self.login_page:
                 self.login_page.update_progress(0.7, "正在处理数据...")
 
-            self.qzone_data.messages = user_says + leaves
+            from app.api.qzone import smart_merge_messages
+            self.qzone_data.messages = smart_merge_messages(user_says, leaves)
             self.qzone_data.friends = friends
 
-            # 保存完整数据到本地
             if downloader:
                 downloader.save_full_data(self.qzone_data)
                 log("[增量] 数据已持久化到本地", "info")
@@ -471,6 +470,7 @@ class QzoneApp:
             if self.qzone_data.save_path:
                 log_step("文件系统", f"用户目录: {self.qzone_data.save_path}")
             self._update_user_info()
+            self._update_login_button_state()
 
             log_step("数据处理", "开始分类消息")
             classify_messages(self.qzone_data)
@@ -536,15 +536,31 @@ class QzoneApp:
 
     def _logout(self):
         log_section("退出登录")
+        self._cleanup_client()
         self.qzone_data = QzoneData()
         self.cookies = {}
+        self.client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
         self.active_tab_data = "GetContent"
+        self._update_login_button_state()
         self._rebuild()
         log("[完成] 已退出登录并清理数据", "info")
 
+    def _cleanup_client(self):
+        try:
+            if self.client and not self.client.is_closed:
+                self.page.run_task(self._close_client_async)
+        except Exception as e:
+            log(f"[清理] 关闭HTTP客户端失败: {e}", "warning")
+
+    async def _close_client_async(self):
+        try:
+            await self.client.aclose()
+        except Exception:
+            pass
+
     def _open_user_dir(self, e):
         if self.qzone_data.save_path and os.path.exists(self.qzone_data.save_path):
-            _open_path(self.qzone_data.save_path)
+            open_path(self.qzone_data.save_path)
 
     def _save_image(self, url: str, time_str: str):
         if not self.qzone_data.save_path:

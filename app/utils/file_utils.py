@@ -4,6 +4,7 @@ import hashlib
 import os
 import platform
 import re
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -63,7 +64,11 @@ async def save_image(
         pass
 
     try:
-        resp = await client.get(url, timeout=30.0, follow_redirects=True)
+        headers = {
+            "referer": "https://user.qzone.qq.com/",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        }
+        resp = await client.get(url, headers=headers, timeout=30.0, follow_redirects=True)
         if resp.status_code != 200 or not resp.content:
             log(f"图片下载失败，状态码: {resp.status_code}, 内容为空: {not resp.content}", "warning")
             return None
@@ -123,7 +128,11 @@ async def save_video(
         pass
 
     try:
-        resp = await client.get(url, timeout=60.0, follow_redirects=True)
+        headers = {
+            "referer": "https://user.qzone.qq.com/",
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        }
+        resp = await client.get(url, headers=headers, timeout=60.0, follow_redirects=True)
         if resp.status_code != 200 or not resp.content:
             log(f"视频下载失败，状态码: {resp.status_code}, 内容为空: {not resp.content}", "warning")
             return None
@@ -150,9 +159,13 @@ async def save_video(
 
 
 def _guess_image_ext(url: str, content_type: str) -> str:
-    url_lower = url.lower()
+    try:
+        from urllib.parse import urlparse
+        path_part = urlparse(url).path.lower()
+    except Exception:
+        path_part = url.lower()
     for ext in (".png", ".gif", ".webp", ".bmp", ".jpg", ".jpeg"):
-        if ext in url_lower:
+        if path_part.endswith(ext):
             return ext if ext != ".jpeg" else ".jpg"
     if "png" in content_type:
         return ".png"
@@ -164,9 +177,13 @@ def _guess_image_ext(url: str, content_type: str) -> str:
 
 
 def _guess_video_ext(url: str, content_type: str) -> str:
-    url_lower = url.lower()
+    try:
+        from urllib.parse import urlparse
+        path_part = urlparse(url).path.lower()
+    except Exception:
+        path_part = url.lower()
     for ext in (".mov", ".webm", ".avi", ".mkv", ".mp4"):
-        if ext in url_lower:
+        if path_part.endswith(ext):
             return ext
     if "mov" in content_type:
         return ".mov"
@@ -199,3 +216,16 @@ def create_user_dir(uin: str) -> Optional[str]:
     except Exception as e:
         log(f"创建用户目录时发生错误: {e}", "error")
         return None
+
+
+def open_path(path: str):
+    """跨平台打开文件/目录路径"""
+    try:
+        if platform.system() == "Windows":
+            os.startfile(path)
+        elif platform.system() == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+    except Exception as e:
+        log(f"打开路径失败: {e}", "error")

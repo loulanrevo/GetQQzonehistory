@@ -10,25 +10,25 @@ class WelcomePage:
     def __init__(self, page: ft.Page, on_jump_to_login=None):
         self.page = page
         self.on_jump_to_login = on_jump_to_login
-        self.countdown_text = ft.Text(
+        self.countdown_text = theme.text(
             "20 秒后将自动跳转至扫码登录",
-            size=13,
-            color=theme.COLORS["text_secondary"],
-            weight=ft.FontWeight.W_500,
+            size=12,
+            color=theme.COLORS["text_muted"],
+            weight=ft.FontWeight.W_400,
         )
         self.progress_bar = ft.ProgressBar(
             value=1.0,
-            width=360,
-            height=4,
-            color=theme.COLORS["text"],
-            bgcolor=theme.COLORS["hover"],
+            width=320,
+            height=2,
+            color=theme.COLORS["text_primary"],
+            bgcolor=theme.COLORS["border_strong"],
             border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
         )
         self.jump_btn = ft.Button(
             content=ft.Row(
                 [
                     ft.Icon(ft.Icons.LOGIN_ROUNDED, size=14),
-                    ft.Text("立即登录", size=13, weight=ft.FontWeight.W_500),
+                    theme.text("立即登录", size=13, weight=ft.FontWeight.W_400),
                 ],
                 spacing=6,
             ),
@@ -40,16 +40,16 @@ class WelcomePage:
     def build(self) -> ft.Column:
         return ft.Column(
             controls=[
-                ft.Container(height=40),
+                ft.Container(height=24),
                 ft.Container(
                     content=ft.Column(
                         controls=[
                             _build_header(),
-                            ft.Container(height=28),
+                            ft.Container(height=32),
                             _build_steps_section(),
-                            ft.Container(height=16),
+                            ft.Container(height=20),
                             _build_features_section(),
-                            ft.Container(height=24),
+                            ft.Container(height=28),
                             self._build_countdown_section(),
                             ft.Container(height=16),
                             _build_footer(),
@@ -58,11 +58,17 @@ class WelcomePage:
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=0,
                     ),
-                    padding=ft.Padding(left=44, right=44, top=36, bottom=36),
-                    width=500,
+                    padding=ft.Padding(left=48, right=48, top=44, bottom=44),
+                    width=520,
                     bgcolor=theme.COLORS["surface"],
-                    border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                    border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                     border=ft.Border.all(1, theme.COLORS["border_strong"]),
+                    shadow=ft.BoxShadow(
+                        spread_radius=0,
+                        blur_radius=2,
+                        color=theme.COLORS["shadow"],
+                        offset=ft.Offset(0, 1),
+                    ),
                 ),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
@@ -78,8 +84,8 @@ class WelcomePage:
                         controls=[
                             ft.Icon(
                                 ft.Icons.ACCESS_TIME_ROUNDED,
-                                size=16,
-                                color=theme.COLORS["text_secondary"],
+                                size=14,
+                                color=theme.COLORS["text_muted"],
                             ),
                             self.countdown_text,
                         ],
@@ -87,9 +93,9 @@ class WelcomePage:
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
-                    ft.Container(height=10),
+                    ft.Container(height=8),
                     self.progress_bar,
-                    ft.Container(height=14),
+                    ft.Container(height=12),
                     self.jump_btn,
                 ],
                 alignment=ft.MainAxisAlignment.CENTER,
@@ -97,10 +103,9 @@ class WelcomePage:
                 spacing=0,
             ),
             padding=ft.Padding(left=20, right=20, top=16, bottom=16),
-            border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
             bgcolor=theme.COLORS["background"],
-            border=ft.Border.all(1, theme.COLORS["border_strong"]),
-            width=400,
+            width=380,
         )
 
     def _on_jump_click(self, e):
@@ -133,27 +138,27 @@ def _build_header() -> ft.Column:
         controls=[
             ft.Container(
                 content=ft.Icon(
-                    ft.Icons.CLOUD_DOWNLOAD_ROUNDED,
-                    size=32,
-                    color=theme.COLORS["text"],
+                    ft.Icons.CLOUD_DOWNLOAD_OUTLINED,
+                    size=24,
+                    color=theme.COLORS["text_primary"],
                 ),
-                width=64,
-                height=64,
-                border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+                width=48,
+                height=48,
+                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
                 bgcolor=theme.COLORS["hover"],
                 alignment=ft.Alignment.CENTER,
             ),
-            ft.Container(height=20),
-            ft.Text(
+            ft.Container(height=16),
+            theme.text(
                 "QQ空间历史内容获取工具",
-                size=24,
-                weight=ft.FontWeight.W_700,
+                size=22,
+                weight=ft.FontWeight.W_500,
                 color=theme.COLORS["text_primary"],
             ),
-            ft.Container(height=6),
-            ft.Text(
+            ft.Container(height=4),
+            theme.text(
                 "轻松获取、管理和导出你的QQ空间历史记录",
-                size=14,
+                size=13,
                 color=theme.COLORS["text_secondary"],
             ),
         ],
@@ -171,13 +176,13 @@ def _build_steps_section() -> ft.Container:
     ]
 
     controls = [
-        ft.Text(
+        theme.text(
             "使用步骤",
-            size=13,
-            weight=ft.FontWeight.W_600,
-            color=theme.COLORS["text_primary"],
+            size=11,
+            weight=ft.FontWeight.W_400,
+            color=theme.COLORS["text_muted"],
         ),
-        ft.Container(height=12),
+        ft.Container(height=10),
     ]
 
     for num, text in items:
@@ -185,35 +190,36 @@ def _build_steps_section() -> ft.Container:
             ft.Row(
                 controls=[
                     ft.Container(
-                        content=ft.Text(
+                        content=theme.text(
                             num,
-                            size=11,
-                            weight=ft.FontWeight.W_700,
+                            size=10,
+                            weight=ft.FontWeight.W_400,
                             color="#FFFFFF",
                         ),
-                        width=24,
-                        height=24,
-                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
-                        bgcolor=theme.COLORS["text"],
+                        width=20,
+                        height=20,
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
+                        bgcolor=theme.COLORS["text_primary"],
                         alignment=ft.Alignment.CENTER,
                     ),
-                    ft.Text(
+                    theme.text(
                         text,
                         size=13,
                         color=theme.COLORS["text_secondary"],
                     ),
                 ],
-                spacing=10,
+                spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )
 
     return ft.Container(
-        content=ft.Column(controls=controls, spacing=10),
-        padding=ft.Padding(left=20, right=20, top=18, bottom=18),
-        border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+        content=ft.Column(controls=controls, spacing=8),
+        padding=ft.Padding(left=16, right=16, top=14, bottom=14),
+        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
         bgcolor=theme.COLORS["background"],
         border=ft.Border.all(1, theme.COLORS["border_strong"]),
+        width=380,
     )
 
 
@@ -227,13 +233,13 @@ def _build_features_section() -> ft.Container:
     ]
 
     controls = [
-        ft.Text(
+        theme.text(
             "功能特点",
-            size=13,
-            weight=ft.FontWeight.W_600,
-            color=theme.COLORS["text_primary"],
+            size=11,
+            weight=ft.FontWeight.W_400,
+            color=theme.COLORS["text_muted"],
         ),
-        ft.Container(height=12),
+        ft.Container(height=10),
     ]
 
     for text in items:
@@ -241,28 +247,29 @@ def _build_features_section() -> ft.Container:
             ft.Row(
                 controls=[
                     ft.Container(
-                        width=5,
-                        height=5,
-                        border_radius=3,
+                        width=4,
+                        height=4,
+                        border_radius=2,
                         bgcolor=theme.COLORS["teal"],
                     ),
-                    ft.Text(
+                    theme.text(
                         text,
                         size=13,
                         color=theme.COLORS["text_secondary"],
                     ),
                 ],
-                spacing=10,
+                spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )
 
     return ft.Container(
-        content=ft.Column(controls=controls, spacing=10),
-        padding=ft.Padding(left=20, right=20, top=18, bottom=18),
-        border_radius=ft.BorderRadius.all(theme.RADIUS["lg"]),
+        content=ft.Column(controls=controls, spacing=8),
+        padding=ft.Padding(left=16, right=16, top=14, bottom=14),
+        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
         bgcolor=theme.COLORS["background"],
         border=ft.Border.all(1, theme.COLORS["border_strong"]),
+        width=380,
     )
 
 
@@ -270,10 +277,10 @@ def _build_footer() -> ft.Container:
     return ft.Container(
         content=ft.Row(
             controls=[
-                ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=13, color=theme.COLORS["text_muted"]),
-                ft.Text(f"Version {cfg.VERSION}", size=11, color=theme.COLORS["text_muted"]),
+                ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=12, color=theme.COLORS["text_muted"]),
+                theme.text(f"Version {cfg.VERSION}", size=11, color=theme.COLORS["text_muted"]),
             ],
-            spacing=6,
+            spacing=5,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             alignment=ft.MainAxisAlignment.CENTER,
         ),

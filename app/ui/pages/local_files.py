@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import os
-import platform
-import subprocess
 import traceback
 from datetime import datetime
 
@@ -11,20 +9,8 @@ import flet as ft
 from app.models import Message, QzoneData
 from app.services.exporter import ExportService
 from app.ui.theme import theme
+from app.utils.file_utils import open_path
 from app.utils.logger import log
-
-
-def _open_path(path: str):
-    """跨平台打开文件/目录路径"""
-    try:
-        if platform.system() == "Windows":
-            os.startfile(path)
-        elif platform.system() == "Darwin":
-            subprocess.run(["open", path], check=False)
-        else:
-            subprocess.run(["xdg-open", path], check=False)
-    except Exception as e:
-        log(f"打开路径失败: {e}", "error")
 
 
 class LocalFilesPage:
@@ -42,19 +28,19 @@ class LocalFilesPage:
         self._progress_bar: ft.ProgressBar | None = None
 
     def build(self) -> ft.Column:
-        self._status_text = ft.Text(value="", size=12, color=theme.COLORS["blue"])
+        self._status_text = theme.text(value="", size=12, color=theme.COLORS["blue"])
         self._progress_bar = ft.ProgressBar(visible=False, width=400, color=theme.COLORS["blue"])
 
         controls: list[ft.Control] = [
-            ft.Text(value="导出与Hexo转换", size=22, weight=ft.FontWeight.W_700, color=theme.COLORS["text_primary"]),
+            theme.text(value="导出与Hexo转换", size=20, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
             ft.Container(height=4),
-            ft.Text(value="选择说说转换为Hexo博客格式，或管理已导出的文件", size=13, color=theme.COLORS["text_secondary"]),
+            theme.text(value="选择说说转换为Hexo博客格式，或管理已导出的文件", size=12, color=theme.COLORS["text_secondary"]),
             ft.Container(height=12),
             ft.Container(
                 content=self._status_text,
                 visible=False,
-                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
-                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
+                padding=ft.Padding(left=10, right=10, top=6, bottom=6),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["blue"]),
             ),
             self._progress_bar,
@@ -110,8 +96,8 @@ class LocalFilesPage:
                     checkbox,
                     ft.Column(
                         controls=[  # type: ignore[arg-type]
-                            ft.Text(value=content_preview, size=13, color=theme.COLORS["text_primary"], weight=ft.FontWeight.W_400, expand=True, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
-                            ft.Text(value=detail_str, size=11, color=theme.COLORS["text_muted"]),
+                            theme.text(value=content_preview, size=13, color=theme.COLORS["text_primary"], weight=ft.FontWeight.W_400, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                            theme.text(value=detail_str, size=11, color=theme.COLORS["text_muted"]),
                         ],
                         spacing=2,
                         expand=True,
@@ -126,12 +112,12 @@ class LocalFilesPage:
 
             card = ft.Container(
                 content=content_row,
-                padding=ft.Padding(left=12, right=12, top=8, bottom=8),
-                border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
+                padding=ft.Padding(left=10, right=10, top=6, bottom=6),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 bgcolor=card_bgcolor,
                 border=ft.Border.all(1, border_color),
                 animate=ft.Animation(duration=200, curve=ft.AnimationCurve.EASE_OUT),
-                on_click=lambda e, i=idx: self._on_card_tap(i),
+                on_click=lambda _e, i=idx: self._on_card_tap(i),
             )
             self._message_list_controls.append((idx, checkbox, card))
 
@@ -145,7 +131,7 @@ class LocalFilesPage:
             disabled=False,
         )
 
-        self._selected_count_text = ft.Text(
+        self._selected_count_text = theme.text(
             value=f"已选 {len(self.selected_indices)}/{len(messages)} 条",
             size=12, color=theme.COLORS["text_secondary"],
         )
@@ -174,7 +160,7 @@ class LocalFilesPage:
             controls=[  # type: ignore[arg-type]
                 ft.Button(
                     content=ft.Row(
-                        [ft.Icon(icon=ft.Icons.SWAP_HORIZ_ROUNDED, size=15), ft.Text(value="转Hexo (仅链接)", size=12)],
+                        [ft.Icon(icon=ft.Icons.SWAP_HORIZ_ROUNDED, size=15), theme.text(value="转Hexo (仅链接)", size=12)],
                         spacing=6,
                     ),
                     on_click=self._convert_hexo_link,
@@ -182,7 +168,7 @@ class LocalFilesPage:
                 ),
                 ft.Button(
                     content=ft.Row(
-                        [ft.Icon(icon=ft.Icons.CLOUD_DOWNLOAD_ROUNDED, size=15), ft.Text(value="转Hexo (下载资源)", size=12)],
+                        [ft.Icon(icon=ft.Icons.CLOUD_DOWNLOAD_ROUNDED, size=15), theme.text(value="转Hexo (下载资源)", size=12)],
                         spacing=6,
                     ),
                     on_click=lambda e: self.page.run_task(self._convert_hexo_full, e),
@@ -200,13 +186,13 @@ class LocalFilesPage:
                 content=ft.Row(
                     controls=[  # type: ignore[arg-type]
                         ft.Icon(icon=ft.Icons.FOLDER_SPECIAL_ROUNDED, size=14, color=theme.COLORS["teal"]),
-                        ft.Text(value=f"已有Hexo输出: {hexo_dir}", size=12, color=theme.COLORS["teal"]),
-                        ft.TextButton(content=ft.Text("打开"), on_click=lambda _e: _open_path(hexo_dir), style=ft.ButtonStyle(padding=0)),
+                        theme.text(value=f"已有Hexo输出: {hexo_dir}", size=12, color=theme.COLORS["teal"]),
+                        ft.TextButton(content=theme.text("打开"), on_click=lambda _e: open_path(hexo_dir), style=ft.ButtonStyle(padding=0)),
                     ],
                     spacing=6,
                 ),
-                padding=ft.Padding(left=12, right=12, top=6, bottom=6),
-                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                padding=ft.Padding(left=10, right=10, top=5, bottom=5),
+                border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                 bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["teal"]),
             )
             msg_cards.insert(0, existing_info)
@@ -217,7 +203,7 @@ class LocalFilesPage:
                     ft.Row(
                         controls=[  # type: ignore[arg-type]
                             ft.Icon(icon=ft.Icons.ARTICLE_OUTLINED, size=18, color=theme.COLORS["blue"]),
-                            ft.Text(value="选择说说转Hexo", size=15, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                            theme.text(value="选择说说转Hexo", size=15, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
                         ],
                         spacing=8,
                     ),
@@ -231,7 +217,7 @@ class LocalFilesPage:
                 spacing=4,
             ),
             padding=theme.SPACING["lg"],
-            **theme.card(radius="lg"),
+            **theme.card(radius="md"),
         )
 
     def _build_files_section(self) -> ft.Container:
@@ -260,13 +246,13 @@ class LocalFilesPage:
                             content=ft.Row(
                                 controls=[  # type: ignore[arg-type]
                                     ft.Icon(icon=icon, size=16, color=theme.COLORS["blue"]),
-                                    ft.Text(value=fname, size=13, color=theme.COLORS["text_primary"], expand=True, overflow=ft.TextOverflow.ELLIPSIS),
-                                    ft.Text(value=f"{size_kb:.1f}KB", size=11, color=theme.COLORS["text_muted"]),
+                                    theme.text(value=fname, size=13, color=theme.COLORS["text_primary"], expand=True, overflow=ft.TextOverflow.ELLIPSIS),
+                                    theme.text(value=f"{size_kb:.1f}KB", size=11, color=theme.COLORS["text_muted"]),
                                     ft.IconButton(
                                         icon=ft.Icons.OPEN_IN_NEW_ROUNDED,
                                         icon_size=14,
                                         icon_color=theme.COLORS["text_secondary"],
-                                        on_click=lambda _e, p=fp: _open_path(p),
+                                        on_click=lambda _e, p=fp: open_path(p),
                                         tooltip="打开文件",
                                         style=ft.ButtonStyle(padding=4, elevation=0),
                                     ),
@@ -274,22 +260,22 @@ class LocalFilesPage:
                                 spacing=8,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
-                            padding=ft.Padding(left=12, right=8, top=8, bottom=8),
-                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                            padding=ft.Padding(left=10, right=8, top=6, bottom=6),
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
                             bgcolor=theme.COLORS["background"],
                         )
                     )
             else:
                 file_controls.append(
                     ft.Container(
-                        content=ft.Text(value="下载目录中暂无导出文件", size=13, color=theme.COLORS["text_secondary"]),
+                        content=theme.text(value="下载目录中暂无导出文件", size=13, color=theme.COLORS["text_secondary"]),
                         padding=12,
                     )
                 )
         else:
             file_controls.append(
                 ft.Container(
-                    content=ft.Text(value="尚未设置下载目录，请先获取数据", size=13, color=theme.COLORS["text_secondary"]),
+                    content=theme.text(value="尚未设置下载目录，请先获取数据", size=13, color=theme.COLORS["text_secondary"]),
                     padding=12,
                 )
             )
@@ -298,8 +284,8 @@ class LocalFilesPage:
         if self.save_path and os.path.exists(self.save_path):
             dir_actions.append(
                 ft.Button(
-                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_ROUNDED, size=15), ft.Text(value="打开下载目录", size=12)], spacing=6),
-                    on_click=lambda _e: _open_path(self.save_path),
+                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_ROUNDED, size=15), theme.text(value="打开下载目录", size=12)], spacing=6),
+                    on_click=lambda _e: open_path(self.save_path),
                     **theme.button_secondary(),
                 )
             )
@@ -307,8 +293,8 @@ class LocalFilesPage:
         if hexo_dir:
             dir_actions.append(
                 ft.Button(
-                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_SPECIAL_ROUNDED, size=15), ft.Text(value="打开Hexo目录", size=12)], spacing=6),
-                    on_click=lambda _e: _open_path(hexo_dir),
+                    content=ft.Row([ft.Icon(icon=ft.Icons.FOLDER_SPECIAL_ROUNDED, size=15), theme.text(value="打开Hexo目录", size=12)], spacing=6),
+                    on_click=lambda _e: open_path(hexo_dir),
                     **theme.button_secondary(),
                 )
             )
@@ -319,7 +305,7 @@ class LocalFilesPage:
                     ft.Row(
                         controls=[  # type: ignore[arg-type]
                             ft.Icon(icon=ft.Icons.FOLDER_OPEN_ROUNDED, size=18, color=theme.COLORS["blue"]),
-                            ft.Text(value="已导出文件", size=15, weight=ft.FontWeight.W_600, color=theme.COLORS["text_primary"]),
+                            theme.text(value="已导出文件", size=15, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
                         ],
                         spacing=8,
                     ),
@@ -331,7 +317,7 @@ class LocalFilesPage:
                 spacing=4,
             ),
             padding=theme.SPACING["lg"],
-            **theme.card(radius="lg"),
+            **theme.card(radius="md"),
         )
 
     def _find_hexo_dir(self) -> str:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -40,12 +41,14 @@ class ImageCache:
     _user_cache_dir: str = ""
     _client: Optional[httpx.AsyncClient] = None
     _memory_cache: dict[str, ImageCacheResult] = {}
+    _lock = threading.Lock()
 
     def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._init_cache_dir()
-        return cls._instance
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = super().__new__(cls)
+                cls._init_cache_dir()
+            return cls._instance
 
     @classmethod
     def _init_cache_dir(cls):
@@ -98,9 +101,13 @@ class ImageCache:
         """根据URL生成缓存文件路径。"""
         url_hash = hashlib.md5(url.encode()).hexdigest()
         ext = ".jpg"
-        url_lower = url.lower()
-        for e in (".png", ".gif", ".webp", ".bmp", ".jpeg"):
-            if e in url_lower:
+        try:
+            from urllib.parse import urlparse
+            path_part = urlparse(url).path.lower()
+        except Exception:
+            path_part = url.lower()
+        for e in (".png", ".gif", ".webp", ".bmp", ".jpg", ".jpeg"):
+            if path_part.endswith(e):
                 ext = e if e != ".jpeg" else ".jpg"
                 break
         cache_dir = cls._get_active_cache_dir()
@@ -121,18 +128,22 @@ class ImageCache:
 
         if url in cls._memory_cache:
             cached = cls._memory_cache[url]
-            if os.path.exists(cached.path) and os.path.getsize(cached.path) > 0:
-                return cached
+            try:
+                if os.path.getsize(cached.path) > 0:
+                    return cached
+            except OSError:
+                pass
             del cls._memory_cache[url]
 
         cache_path = cls._get_cache_path(url)
 
-        if os.path.exists(cache_path):
-            file_size = os.path.getsize(cache_path)
-            if file_size > 0:
+        try:
+            if os.path.getsize(cache_path) > 0:
                 result = ImageCacheResult(path=cache_path, original_url=url, download_success=True)
                 cls._memory_cache[url] = result
                 return result
+        except OSError:
+            pass
 
         if not cls._client:
             return ImageCacheResult(path=url, original_url=url, download_success=False)
@@ -173,7 +184,7 @@ class ImageCache:
                 log(f"清空图片缓存失败: {e}", "error")
 
     @classmethod
-    def get_cache_size(cls) -> int:
+    def get_cache_count(cls) -> int:
         """获取缓存文件数量。"""
         cache_dir = cls._get_active_cache_dir()
         if not cache_dir or not os.path.exists(cache_dir):

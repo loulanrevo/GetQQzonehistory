@@ -88,7 +88,7 @@ async def poll_qr_status(
     elif "登录成功" in text:
         resp_cookies = dict(resp.cookies)
         uin = resp_cookies.get("uin", "")
-        sigx_match = re.findall(r"ptsigx=(.*?)&", text)
+        sigx_match = re.findall(r"ptsigx=([^&]+)", text)
         sigx = sigx_match[0] if sigx_match else ""
         log_step("扫码登录", f"登录成功 | uin={uin}")
         return "success", resp_cookies, uin, {"sigx": sigx}
@@ -154,8 +154,16 @@ async def get_user_info(client: httpx.AsyncClient, cookies: dict) -> Optional[Us
             info = resp.content.decode("GBK")
         except UnicodeDecodeError:
             info = resp.content.decode("utf-8", errors="replace")
-        info = info.strip().lstrip("portraitCallBack(").rstrip(");")
-        data = json.loads(info)
+        info = info.strip()
+        jsonp_match = re.sub(r"^[a-zA-Z_]\w*\((.*)\);?$", r"\1", info, flags=re.S)
+        try:
+            data = json.loads(jsonp_match)
+        except json.JSONDecodeError:
+            log_error_with_trace(f"获取用户信息JSONP解析失败: raw={info[:200]}")
+            return User(uin=uin, username=uin)
+        if not isinstance(data, dict):
+            log_error_with_trace(f"获取用户信息响应格式异常: type={type(data).__name__}")
+            return User(uin=uin, username=uin)
         user_data = data.get(uin)
         username = str(uin)
         if isinstance(user_data, list) and len(user_data) > 6 and user_data[6]:
