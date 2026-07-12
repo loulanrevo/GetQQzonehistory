@@ -30,9 +30,9 @@ def create_settings_page(page: ft.Page) -> ft.Column:
                     trailing=ft.Container(
                         content=ft.Row(
                             controls=[
-                                _color_dot(theme.COLORS["text_primary"]),
-                                _color_dot(theme.COLORS["blue"]),
-                                _color_dot(theme.COLORS["purple"]),
+                                _color_dot(theme.COLORS["teal"]),
+                                _color_dot(theme.COLORS["gold"]),
+                                _color_dot(theme.COLORS["coral"]),
                             ],
                             spacing=5,
                         ),

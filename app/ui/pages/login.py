@@ -26,9 +26,16 @@ class LoginPage:
             visible=False,
         )
         self.qr_status_text = theme.text("", size=13, color=theme.COLORS["text_secondary"])
-        self.progress_bar = ft.ProgressBar(width=240, height=2, visible=False, bar_height=2, color=theme.COLORS["blue"], bgcolor=theme.COLORS["border_strong"])
+        self.progress_bar = ft.ProgressBar(width=240, height=2, visible=False, bar_height=2, color=theme.COLORS["teal"], bgcolor=theme.COLORS["border_strong"])
         self.progress_text = theme.text("", size=12, color=theme.COLORS["text_secondary"])
         self._polling = False
+
+    def _safe_update(self):
+        """安全更新页面，吞掉因控件已销毁等导致的异常。"""
+        try:
+            self.page.update()
+        except Exception:
+            pass
 
     def build(self) -> ft.Column:
         return ft.Column(
@@ -66,13 +73,6 @@ class LoginPage:
                     width=380,
                     bgcolor=theme.COLORS["surface"],
                     border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
-                    border=ft.Border.all(1, theme.COLORS["border_strong"]),
-                    shadow=ft.BoxShadow(
-                        spread_radius=0,
-                        blur_radius=2,
-                        color=theme.COLORS["shadow"],
-                        offset=ft.Offset(0, 1),
-                    ),
                 ),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
@@ -95,7 +95,8 @@ class LoginPage:
                 self.page.session.store.set("user_cookies", cookies)
             except AttributeError:
                 try:
-                    self.page.session.set("user_cookies", cookies)
+                    # Pylance 类型注解不识别 session.set，但旧版 Flet 运行时支持
+                    self.page.session.set("user_cookies", cookies)  # type: ignore[attr-defined]
                 except Exception:
                     log("[警告] 无法保存cookies到session", "warning")
             log(f"[成功] 登录成功：{user.username} (uin={user.uin})", "success")
@@ -105,7 +106,7 @@ class LoginPage:
         except Exception as ex:
             log_error_with_trace(f"登录失败: {ex}", ex)
 
-    async def _on_refresh_qr(self, e=None):
+    async def _on_refresh_qr(self, _e=None):
         if self._polling:
             return
         self._polling = True
@@ -115,70 +116,46 @@ class LoginPage:
 
         try:
             self.qr_status_text.value = "正在获取二维码..."
-            try:
-                self.page.update()
-            except Exception:
-                pass
+            self._safe_update()
 
             base64_image, qrsig = await fetch_qrcode(self.client)
             if not base64_image or not qrsig:
                 self.qr_status_text.value = "获取二维码失败，请重试"
                 log_error_with_trace("获取二维码失败: base64_image或qrsig为空")
-                try:
-                    self.page.update()
-                except Exception:
-                    pass
+                self._safe_update()
                 return
 
             self.qr_code_img.src = f"data:image/png;base64,{base64_image}"
             self.qr_code_img.visible = True
             self.qr_status_text.value = "请使用手机QQ扫描二维码"
             log_step("扫码登录", "二维码已生成，等待用户扫描")
-            try:
-                self.page.update()
-            except Exception:
-                pass
+            self._safe_update()
 
             max_polls = 60
-            for poll_idx in range(max_polls):
+            for _ in range(max_polls):
                 await asyncio.sleep(cfg.POLL_INTERVAL)
 
                 status, resp_cookies, uin, extra = await poll_qr_status(self.client, qrsig)
 
                 if status == "waiting":
                     self.qr_status_text.value = "等待扫描..."
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
                 elif status == "scanning":
                     self.qr_status_text.value = "已扫描，请在手机上确认..."
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
                 elif status == "expired":
                     self.qr_status_text.value = "二维码已过期，请刷新"
                     self.qr_code_img.visible = False
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
                     return
                 elif status == "rejected":
                     self.qr_status_text.value = "登录已拒绝，请重试"
                     self.qr_code_img.visible = False
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
                     return
                 elif status == "success":
                     self.qr_status_text.value = "登录成功，正在获取Cookies..."
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
 
                     sigx = extra.get("sigx", "") if extra else ""
                     cookies = await exchange_cookies(
@@ -190,34 +167,22 @@ class LoginPage:
                     else:
                         self.qr_status_text.value = "获取Cookies失败，请重试"
                         log("[错误] 交换Cookies失败，返回为空", "error")
-                        try:
-                            self.page.update()
-                        except Exception:
-                            pass
+                        self._safe_update()
                     return
                 else:
                     self.qr_status_text.value = "未知状态，请重试"
                     log(f"[错误] 二维码状态未知: {status}", "error")
-                    try:
-                        self.page.update()
-                    except Exception:
-                        pass
+                    self._safe_update()
                     return
 
             self.qr_status_text.value = "二维码已过期，请刷新"
             self.qr_code_img.visible = False
             log("[扫码] 轮询次数已达上限，二维码过期")
-            try:
-                self.page.update()
-            except Exception:
-                pass
+            self._safe_update()
         except Exception as ex:
             self.qr_status_text.value = f"错误: {ex}"
             log_error_with_trace(f"二维码登录失败: {ex}", ex)
-            try:
-                self.page.update()
-            except Exception:
-                pass
+            self._safe_update()
         finally:
             self._polling = False
 
@@ -240,11 +205,11 @@ def _build_login_header() -> ft.Column:
     return ft.Column(
         controls=[
             ft.Container(
-                content=ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=22, color=theme.COLORS["text_primary"]),
+                content=ft.Icon(ft.Icons.QR_CODE_2_ROUNDED, size=22, color=theme.COLORS["teal"]),
                 width=44,
                 height=44,
                 border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
-                bgcolor=theme.COLORS["hover"],
+                bgcolor=theme.COLORS["teal_bg"],
                 alignment=ft.Alignment.CENTER,
             ),
             ft.Container(height=12),

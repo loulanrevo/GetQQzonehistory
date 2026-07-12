@@ -20,7 +20,7 @@ class WelcomePage:
             value=1.0,
             width=320,
             height=2,
-            color=theme.COLORS["text_primary"],
+            color=theme.COLORS["teal"],
             bgcolor=theme.COLORS["border_strong"],
             border_radius=ft.BorderRadius.all(theme.RADIUS["pill"]),
         )
@@ -62,13 +62,6 @@ class WelcomePage:
                     width=520,
                     bgcolor=theme.COLORS["surface"],
                     border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
-                    border=ft.Border.all(1, theme.COLORS["border_strong"]),
-                    shadow=ft.BoxShadow(
-                        spread_radius=0,
-                        blur_radius=2,
-                        color=theme.COLORS["shadow"],
-                        offset=ft.Offset(0, 1),
-                    ),
                 ),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
@@ -140,12 +133,12 @@ def _build_header() -> ft.Column:
                 content=ft.Icon(
                     ft.Icons.CLOUD_DOWNLOAD_OUTLINED,
                     size=24,
-                    color=theme.COLORS["text_primary"],
+                    color=theme.COLORS["teal"],
                 ),
                 width=48,
                 height=48,
                 border_radius=ft.BorderRadius.all(theme.RADIUS["md"]),
-                bgcolor=theme.COLORS["hover"],
+                bgcolor=theme.COLORS["teal_bg"],
                 alignment=ft.Alignment.CENTER,
             ),
             ft.Container(height=16),
@@ -199,7 +192,7 @@ def _build_steps_section() -> ft.Container:
                         width=20,
                         height=20,
                         border_radius=ft.BorderRadius.all(theme.RADIUS["xs"]),
-                        bgcolor=theme.COLORS["text_primary"],
+                        bgcolor=theme.COLORS["teal"],
                         alignment=ft.Alignment.CENTER,
                     ),
                     theme.text(
@@ -218,7 +211,6 @@ def _build_steps_section() -> ft.Container:
         padding=ft.Padding(left=16, right=16, top=14, bottom=14),
         border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
         bgcolor=theme.COLORS["background"],
-        border=ft.Border.all(1, theme.COLORS["border_strong"]),
         width=380,
     )
 
@@ -268,7 +260,6 @@ def _build_features_section() -> ft.Container:
         padding=ft.Padding(left=16, right=16, top=14, bottom=14),
         border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
         bgcolor=theme.COLORS["background"],
-        border=ft.Border.all(1, theme.COLORS["border_strong"]),
         width=380,
     )
 

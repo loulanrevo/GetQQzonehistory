@@ -24,6 +24,9 @@ example/
 *.manifest
 *.spec
 
+# 第三方依赖（不提交到项目仓库）
+ui-ux-pro-max-skill-2.9.0/
+
 # 本地数据文件（个人隐私数据）
 data/
 downloads/
@@ -40,9 +43,14 @@ temp/
 .DS_Store
 Thumbs.db
 
-# 测试文件
+# 测试文件（本地开发调试用）
 test_*.py
 *_test.py
+_test*.py
+_web_*.py
+
+# 本地开发临时文件
+warm-dashboard.tsx
 
 # 数据库文件
 *.db
@@ -87,6 +95,10 @@ settings.local.py
 *.backup
 *.old
 *.orig
+
+# IDE 会话和本地设置
+.claude/
+.trae/
 
 # 会话和缓存
 *.session

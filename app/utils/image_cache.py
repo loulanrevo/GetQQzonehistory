@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import os
 import threading
@@ -41,7 +43,10 @@ class ImageCache:
     _user_cache_dir: str = ""
     _client: Optional[httpx.AsyncClient] = None
     _memory_cache: dict[str, ImageCacheResult] = {}
+    _data_uri_cache: dict[str, str] = {}
     _lock = threading.Lock()
+    _semaphore: Optional[asyncio.Semaphore] = None
+    _max_concurrent_downloads = 10
 
     def __new__(cls):
         with cls._lock:
@@ -97,6 +102,42 @@ class ImageCache:
         cls._client = client
 
     @classmethod
+    def _get_semaphore(cls) -> asyncio.Semaphore:
+        """获取下载并发控制信号量。"""
+        if cls._semaphore is None:
+            cls._semaphore = asyncio.Semaphore(cls._max_concurrent_downloads)
+        return cls._semaphore
+
+    @classmethod
+    def _get_file_size(cls, path: str) -> int:
+        """同步获取文件大小，失败返回 0。"""
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return 0
+
+    @classmethod
+    def _write_file(cls, path: str, data: bytes) -> None:
+        """同步写入文件。"""
+        with open(path, "wb") as f:
+            f.write(data)
+
+    @classmethod
+    def _read_file(cls, path: str) -> bytes:
+        """同步读取文件。"""
+        with open(path, "rb") as f:
+            return f.read()
+
+    @classmethod
+    def _run_io(cls, func, *args):
+        """在线程池中执行同步 IO，避免阻塞事件循环。"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return func(*args)
+        return loop.run_in_executor(None, func, *args)
+
+    @classmethod
     def _get_cache_path(cls, url: str) -> str:
         """根据URL生成缓存文件路径。"""
         url_hash = hashlib.md5(url.encode()).hexdigest()
@@ -128,50 +169,102 @@ class ImageCache:
 
         if url in cls._memory_cache:
             cached = cls._memory_cache[url]
-            try:
-                if os.path.getsize(cached.path) > 0:
-                    return cached
-            except OSError:
-                pass
+            size = await cls._run_io(cls._get_file_size, cached.path)
+            if size > 0:
+                return cached
             del cls._memory_cache[url]
 
         cache_path = cls._get_cache_path(url)
 
-        try:
-            if os.path.getsize(cache_path) > 0:
-                result = ImageCacheResult(path=cache_path, original_url=url, download_success=True)
-                cls._memory_cache[url] = result
-                return result
-        except OSError:
-            pass
+        size = await cls._run_io(cls._get_file_size, cache_path)
+        if size > 0:
+            result = ImageCacheResult(path=cache_path, original_url=url, download_success=True)
+            cls._memory_cache[url] = result
+            return result
 
         if not cls._client:
             return ImageCacheResult(path=url, original_url=url, download_success=False)
 
-        try:
-            headers = {
-                "referer": "https://user.qzone.qq.com/",
-                "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-            }
-            resp = await cls._client.get(url, headers=headers, timeout=15.0, follow_redirects=True)
-            if resp.status_code == 200 and len(resp.content) > 0:
-                with open(cache_path, "wb") as f:
-                    f.write(resp.content)
+        # 限制并发下载数量，避免大量图片同时请求导致事件循环卡顿
+        async with cls._get_semaphore():
+            # 获取锁后再次检查，可能其他任务已下载完成
+            size = await cls._run_io(cls._get_file_size, cache_path)
+            if size > 0:
                 result = ImageCacheResult(path=cache_path, original_url=url, download_success=True)
                 cls._memory_cache[url] = result
-                log(f"图片缓存成功: {url[:60]}...", "debug")
                 return result
-            else:
-                log(f"图片下载失败: {url[:60]}... 状态码={resp.status_code}", "warning")
+
+            try:
+                headers = {
+                    "referer": "https://user.qzone.qq.com/",
+                    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                }
+                resp = await cls._client.get(url, headers=headers, timeout=15.0, follow_redirects=True)
+                if resp.status_code == 200 and len(resp.content) > 0:
+                    await cls._run_io(cls._write_file, cache_path, resp.content)
+                    result = ImageCacheResult(path=cache_path, original_url=url, download_success=True)
+                    cls._memory_cache[url] = result
+                    log(f"图片缓存成功: {url[:60]}...", "debug")
+                    return result
+                else:
+                    log(f"图片下载失败: {url[:60]}... 状态码={resp.status_code}", "warning")
+                    return ImageCacheResult(path=url, original_url=url, download_success=False)
+            except Exception as e:
+                log(f"图片缓存失败: {url[:60]}... 错误={e}", "warning")
                 return ImageCacheResult(path=url, original_url=url, download_success=False)
+
+    @classmethod
+    async def get_image_data_uri(cls, url: str) -> str:
+        """获取图片的 base64 data URI。如果缓存中不存在则下载。
+
+        该方法适用于 Web 模式或无法直接访问本地文件路径的场景，
+        返回的 data URI 可直接作为 ft.Image 的 src 使用。
+
+        Args:
+            url: 图片原始URL
+
+        Returns:
+            可直接用于 ft.Image.src 的字符串（成功时为 data URI，失败时回退为原始 URL）
+        """
+        if not url:
+            return url
+
+        cache_key = f"data_uri:{url}"
+        if cache_key in cls._data_uri_cache:
+            return cls._data_uri_cache[cache_key]
+
+        result = await cls.get_image_path(url)
+        if not result.download_success or result.path == result.original_url:
+            return url
+
+        try:
+            ext = os.path.splitext(result.path)[1].lower()
+            mime_map = {
+                ".png": "image/png",
+                ".gif": "image/gif",
+                ".webp": "image/webp",
+                ".bmp": "image/bmp",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+            }
+            mime = mime_map.get(ext, "image/jpeg")
+
+            data = await cls._run_io(cls._read_file, result.path)
+            if not data:
+                return url
+
+            data_uri = f"data:{mime};base64,{base64.b64encode(data).decode('utf-8')}"
+            cls._data_uri_cache[cache_key] = data_uri
+            return data_uri
         except Exception as e:
-            log(f"图片缓存失败: {url[:60]}... 错误={e}", "warning")
-            return ImageCacheResult(path=url, original_url=url, download_success=False)
+            log(f"生成图片 data URI 失败: {url[:60]}... 错误={e}", "warning")
+            return url
 
     @classmethod
     def clear_cache(cls):
         """清空图片缓存。"""
         cls._memory_cache.clear()
+        cls._data_uri_cache.clear()
         cache_dir = cls._get_active_cache_dir()
         if cache_dir and os.path.exists(cache_dir):
             try:

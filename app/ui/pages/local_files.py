@@ -28,8 +28,8 @@ class LocalFilesPage:
         self._progress_bar: ft.ProgressBar | None = None
 
     def build(self) -> ft.Column:
-        self._status_text = theme.text(value="", size=12, color=theme.COLORS["blue"])
-        self._progress_bar = ft.ProgressBar(visible=False, width=400, color=theme.COLORS["blue"])
+        self._status_text = theme.text(value="", size=12, color=theme.COLORS["teal"])
+        self._progress_bar = ft.ProgressBar(visible=False, width=400, color=theme.COLORS["teal"])
 
         controls: list[ft.Control] = [
             theme.text(value="导出与Hexo转换", size=20, weight=ft.FontWeight.W_500, color=theme.COLORS["text_primary"]),
@@ -41,7 +41,7 @@ class LocalFilesPage:
                 visible=False,
                 padding=ft.Padding(left=10, right=10, top=6, bottom=6),
                 border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
-                bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["blue"]),
+                bgcolor=ft.Colors.with_opacity(0.08, theme.COLORS["teal"]),
             ),
             self._progress_bar,
             ft.Container(height=8),
@@ -82,18 +82,18 @@ class LocalFilesPage:
 
             is_selected = idx in self.selected_indices
 
-            checkbox = ft.Checkbox(
-                value=is_selected,
-                on_change=lambda e, i=idx: self._toggle_select(i, e),
-                fill_color=theme.COLORS["blue"],
-                check_color=theme.COLORS["surface"],
-                tristate=False,
-                disabled=False,
+            checkbox_container = ft.IconButton(
+                icon=ft.Icons.CHECK_BOX_ROUNDED if is_selected else ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED,
+                icon_color=theme.COLORS["teal"] if is_selected else theme.COLORS["text_muted"],
+                icon_size=22,
+                on_click=lambda _e, i=idx: self._toggle_select_click(i),
+                tooltip="选择/取消选择",
+                style=ft.ButtonStyle(padding=4),
             )
 
             content_row = ft.Row(
                 controls=[  # type: ignore[arg-type]
-                    checkbox,
+                    checkbox_container,
                     ft.Column(
                         controls=[  # type: ignore[arg-type]
                             theme.text(value=content_preview, size=13, color=theme.COLORS["text_primary"], weight=ft.FontWeight.W_400, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
@@ -107,8 +107,8 @@ class LocalFilesPage:
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
-            card_bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["blue"]) if is_selected else theme.COLORS["background"]
-            border_color = theme.COLORS["blue"] if is_selected else theme.COLORS["border_strong"]
+            card_bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["teal"]) if is_selected else theme.COLORS["background"]
+            border_color = theme.COLORS["teal"] if is_selected else theme.COLORS["border_strong"]
 
             card = ft.Container(
                 content=content_row,
@@ -117,18 +117,16 @@ class LocalFilesPage:
                 bgcolor=card_bgcolor,
                 border=ft.Border.all(1, border_color),
                 animate=ft.Animation(duration=200, curve=ft.AnimationCurve.EASE_OUT),
-                on_click=lambda _e, i=idx: self._on_card_tap(i),
             )
-            self._message_list_controls.append((idx, checkbox, card))
+            self._message_list_controls.append((idx, checkbox_container, card))
 
-        self._select_all_cb = ft.Checkbox(
-            label="全选",
-            value=False,
-            on_change=self._toggle_select_all,
-            fill_color=theme.COLORS["blue"],
-            check_color=theme.COLORS["surface"],
-            label_style=ft.TextStyle(size=13, color=theme.COLORS["text_primary"]),
-            disabled=False,
+        self._select_all_cb = ft.IconButton(
+            icon=ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED,
+            icon_color=theme.COLORS["text_muted"],
+            icon_size=22,
+            on_click=self._toggle_select_all_click,
+            tooltip="全选/取消全选",
+            style=ft.ButtonStyle(padding=4),
         )
 
         self._selected_count_text = theme.text(
@@ -136,22 +134,35 @@ class LocalFilesPage:
             size=12, color=theme.COLORS["text_secondary"],
         )
 
-        self._hexo_download_cb = ft.Checkbox(
-            label="下载图片/视频到本地",
-            value=False,
-            on_change=self._toggle_download_assets,
-            fill_color=theme.COLORS["blue"],
-            check_color=theme.COLORS["surface"],
-            label_style=ft.TextStyle(size=12, color=theme.COLORS["text_secondary"]),
-            disabled=False,
+        self._hexo_download_cb = ft.IconButton(
+            icon=ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED,
+            icon_color=theme.COLORS["text_muted"],
+            icon_size=20,
+            on_click=self._toggle_download_assets_click,
+            tooltip="下载视频到本地",
+            style=ft.ButtonStyle(padding=4),
         )
 
         header_row = ft.Row(
             controls=[  # type: ignore[arg-type]
-                self._select_all_cb,
+                ft.Row(
+                    controls=[
+                        self._select_all_cb,
+                        theme.text("全选", size=13, color=theme.COLORS["text_primary"]),
+                    ],
+                    spacing=2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
                 self._selected_count_text,
                 ft.Container(expand=True),
-                self._hexo_download_cb,
+                ft.Row(
+                    controls=[
+                        self._hexo_download_cb,
+                        theme.text("下载视频到本地", size=12, color=theme.COLORS["text_secondary"]),
+                    ],
+                    spacing=2,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -160,7 +171,7 @@ class LocalFilesPage:
             controls=[  # type: ignore[arg-type]
                 ft.Button(
                     content=ft.Row(
-                        [ft.Icon(icon=ft.Icons.SWAP_HORIZ_ROUNDED, size=15), theme.text(value="转Hexo (仅链接)", size=12)],
+                        [ft.Icon(icon=ft.Icons.SWAP_HORIZ_ROUNDED, size=15), theme.text(value="转Hexo (内嵌图片)", size=12)],
                         spacing=6,
                     ),
                     on_click=self._convert_hexo_link,
@@ -168,7 +179,7 @@ class LocalFilesPage:
                 ),
                 ft.Button(
                     content=ft.Row(
-                        [ft.Icon(icon=ft.Icons.CLOUD_DOWNLOAD_ROUNDED, size=15), theme.text(value="转Hexo (下载资源)", size=12)],
+                        [ft.Icon(icon=ft.Icons.CLOUD_DOWNLOAD_ROUNDED, size=15), theme.text(value="转Hexo (含视频下载)", size=12)],
                         spacing=6,
                     ),
                     on_click=lambda e: self.page.run_task(self._convert_hexo_full, e),
@@ -202,7 +213,7 @@ class LocalFilesPage:
                 controls=[  # type: ignore[arg-type]
                     ft.Row(
                         controls=[  # type: ignore[arg-type]
-                            ft.Icon(icon=ft.Icons.ARTICLE_OUTLINED, size=18, color=theme.COLORS["blue"]),
+                            ft.Icon(icon=ft.Icons.ARTICLE_OUTLINED, size=18, color=theme.COLORS["teal"]),
                             theme.text(value="选择说说转Hexo", size=15, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
                         ],
                         spacing=8,
@@ -245,7 +256,7 @@ class LocalFilesPage:
                         ft.Container(
                             content=ft.Row(
                                 controls=[  # type: ignore[arg-type]
-                                    ft.Icon(icon=icon, size=16, color=theme.COLORS["blue"]),
+                                    ft.Icon(icon=icon, size=16, color=theme.COLORS["teal"]),
                                     theme.text(value=fname, size=13, color=theme.COLORS["text_primary"], expand=True, overflow=ft.TextOverflow.ELLIPSIS),
                                     theme.text(value=f"{size_kb:.1f}KB", size=11, color=theme.COLORS["text_muted"]),
                                     ft.IconButton(
@@ -304,7 +315,7 @@ class LocalFilesPage:
                 controls=[  # type: ignore[arg-type]
                     ft.Row(
                         controls=[  # type: ignore[arg-type]
-                            ft.Icon(icon=ft.Icons.FOLDER_OPEN_ROUNDED, size=18, color=theme.COLORS["blue"]),
+                            ft.Icon(icon=ft.Icons.FOLDER_OPEN_ROUNDED, size=18, color=theme.COLORS["teal"]),
                             theme.text(value="已导出文件", size=15, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
                         ],
                         spacing=8,
@@ -329,40 +340,48 @@ class LocalFilesPage:
                 return d
         return ""
 
-    def _toggle_select(self, idx: int, e):
-        if e.data == "true":
-            self.selected_indices.add(idx)
-        else:
-            self.selected_indices.discard(idx)
-        self._update_selection_ui()
-
-    def _on_card_tap(self, idx: int):
+    def _toggle_select_click(self, idx: int):
+        """单个选择按钮点击处理（不使用 Checkbox.on_change，避免 Flet Web 模式事件不触发）。"""
         if idx in self.selected_indices:
             self.selected_indices.discard(idx)
         else:
             self.selected_indices.add(idx)
         self._update_selection_ui()
 
-    def _toggle_select_all(self, e):
+    def _toggle_select_all_click(self, _e):
+        """全选按钮点击处理。"""
         messages = self.qzone_data.user_says
-        if e.data == "true":
-            self.selected_indices = set(range(len(messages)))
-        else:
+        if len(self.selected_indices) == len(messages) and len(messages) > 0:
             self.selected_indices.clear()
+        else:
+            self.selected_indices = set(range(len(messages)))
         self._update_selection_ui()
 
-    def _toggle_download_assets(self, e):
-        self.hexo_download_assets = e.data == "true"
+    def _toggle_download_assets_click(self, _e):
+        """下载资源选项点击处理。"""
+        self.hexo_download_assets = not self.hexo_download_assets
+        self._update_selection_ui()
 
     def _update_selection_ui(self):
         messages = self.qzone_data.user_says
         self._selected_count_text.value = f"已选 {len(self.selected_indices)}/{len(messages)} 条"
-        for idx, checkbox, card in self._message_list_controls:
+        for idx, checkbox_btn, card in self._message_list_controls:
             is_selected = idx in self.selected_indices
-            checkbox.value = is_selected
-            card.bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["blue"]) if is_selected else theme.COLORS["background"]
-            card.border = ft.Border.all(1, theme.COLORS["blue"] if is_selected else theme.COLORS["border_strong"])
-        self._select_all_cb.value = len(self.selected_indices) == len(messages) and len(messages) > 0
+            if isinstance(checkbox_btn, ft.IconButton):
+                checkbox_btn.icon = ft.Icons.CHECK_BOX_ROUNDED if is_selected else ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED
+                checkbox_btn.icon_color = theme.COLORS["teal"] if is_selected else theme.COLORS["text_muted"]
+            card.bgcolor = ft.Colors.with_opacity(0.08, theme.COLORS["teal"]) if is_selected else theme.COLORS["background"]
+            card.border = ft.Border.all(1, theme.COLORS["teal"] if is_selected else theme.COLORS["border_strong"])
+
+        all_selected = len(self.selected_indices) == len(messages) and len(messages) > 0
+        if isinstance(self._select_all_cb, ft.IconButton):
+            self._select_all_cb.icon = ft.Icons.CHECK_BOX_ROUNDED if all_selected else ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED
+            self._select_all_cb.icon_color = theme.COLORS["teal"] if all_selected else theme.COLORS["text_muted"]
+
+        if isinstance(self._hexo_download_cb, ft.IconButton):
+            self._hexo_download_cb.icon = ft.Icons.CHECK_BOX_ROUNDED if self.hexo_download_assets else ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED
+            self._hexo_download_cb.icon_color = theme.COLORS["teal"] if self.hexo_download_assets else theme.COLORS["text_muted"]
+
         self.page.update()
 
     def _get_selected_messages(self) -> list[Message]:
@@ -386,10 +405,10 @@ class LocalFilesPage:
             self._update_status("⚠️ 请先选择要转换的说说")
             log("请先选择要转换的说说", "warning")
             return
-        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo格式（仅链接）...")
-        log(f"开始转换 {len(selected)} 条说说为Hexo格式（仅链接）...", "info")
+        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo格式（图片内嵌）...")
+        log(f"开始转换 {len(selected)} 条说说为Hexo格式（图片内嵌）...", "info")
         try:
-            ExportService.export_hexo_markdown(self.qzone_data, selected)
+            ExportService.export_hexo_markdown(self.qzone_data, selected, self.http_client)
             self._update_status(f"✅ Hexo转换完成！共 {len(selected)} 篇")
             log(f"Hexo转换完成！共 {len(selected)} 篇", "success")
             self._refresh_page()
@@ -403,8 +422,8 @@ class LocalFilesPage:
             self._update_status("⚠️ 请先选择要转换的说说")
             log("请先选择要转换的说说", "warning")
             return
-        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo博客（下载图片/视频）...", show_progress=True)
-        log(f"开始转换 {len(selected)} 条说说为Hexo博客（下载图片/视频）...", "info")
+        self._update_status(f"🔄 正在转换 {len(selected)} 条说说为Hexo博客（图片内嵌+视频下载）...", show_progress=True)
+        log(f"开始转换 {len(selected)} 条说说为Hexo博客（图片内嵌+视频下载）...", "info")
         try:
             await ExportService.export_hexo_markdown_full(
                 self.qzone_data,
@@ -412,7 +431,7 @@ class LocalFilesPage:
                 self.http_client,
                 True,
             )
-            self._update_status(f"✅ Hexo博客导出完成！共 {len(selected)} 篇（含下载资源）")
+            self._update_status(f"✅ Hexo博客导出完成！共 {len(selected)} 篇（图片内嵌，视频已下载）")
             log(f"Hexo博客导出完成！共 {len(selected)} 篇", "success")
             self._refresh_page()
         except Exception as ex:

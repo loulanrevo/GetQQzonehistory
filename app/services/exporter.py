@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import html as html_module
 import json
 import os
@@ -11,13 +12,11 @@ from typing import Optional
 import httpx
 from openpyxl import Workbook
 
-from app.models import Message, QzoneData, User
+from app.models import Message, QzoneData, User, Video
 from app.utils.logger import log
 
 
 _EMOJI_PATTERN = re.compile(r'\[em\](e?\d+)\[/em\]')
-
-_EMOJI_IMG_URL_TEMPLATE = "https://qzonestyle.gtimg.cn/qzone/em/{code}.gif"
 
 
 def _escape_yaml_string(s: str) -> str:
@@ -27,20 +26,6 @@ def _escape_yaml_string(s: str) -> str:
 
 def _clean_emoji(text: str) -> str:
     return _EMOJI_PATTERN.sub('', text).strip()
-
-
-def _render_emoji(text: str | None) -> str:
-    if not text:
-        return ""
-
-    def _replace_emoji(match: re.Match) -> str:
-        code = match.group(1)
-        url = _EMOJI_IMG_URL_TEMPLATE.format(code=code)
-        return f"![emoji]({url})"
-
-    text = _EMOJI_PATTERN.sub(_replace_emoji, text)
-    text = text.replace("\n", "  \n")
-    return text
 
 
 def _slugify(text: str, max_len: int = 60) -> str:
@@ -507,7 +492,6 @@ class ExportService:
                     cover = m.get("cover", "")
                     m_title = m.get("title", "未知")
                     author = m.get("author", "")
-                    m_url = m.get("url", "")
                     part = '<div class="music-box">'
                     if cover:
                         part += f'<img src="{html_module.escape(cover, quote=True)}" alt="封面">'
@@ -584,13 +568,60 @@ class ExportService:
             log(f"导出QQ空间网页版失败：{e}", "error")
 
     @staticmethod
-    def export_hexo_markdown(data: QzoneData, items: list):
+    def export_hexo_markdown(data: QzoneData, items: list, client: Optional[httpx.AsyncClient] = None):
         output_dir = os.path.join(data.save_path or os.getcwd(), "hexo_posts")
         try:
             os.makedirs(output_dir, exist_ok=True)
         except OSError as e:
             log(f"创建Hexo输出目录失败: {e}", "error")
             return
+
+        async def _download_images():
+            """并行下载所有图片 URL 并返回 {url: data_uri} 映射。"""
+            effective_client = client
+            own_client = effective_client is None
+            if own_client:
+                effective_client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+            try:
+                if not effective_client or not items:
+                    return {}
+                all_urls = set()
+                for item in items:
+                    if isinstance(item, Message):
+                        for img_url in item.images:
+                            if img_url and "http" in img_url:
+                                all_urls.add(img_url)
+                if not all_urls:
+                    return {}
+
+                async def _fetch_one(url: str) -> tuple[str, str]:
+                    ext = ".jpg"
+                    if ".png" in url.lower():
+                        ext = ".png"
+                    elif ".gif" in url.lower():
+                        ext = ".gif"
+                    elif ".webp" in url.lower():
+                        ext = ".webp"
+                    data_uri = await ExportService._download_as_data_uri(effective_client, url, ext)
+                    return url, data_uri or url
+
+                tasks = [_fetch_one(u) for u in all_urls]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                url_map = {}
+                for r in results:
+                    if isinstance(r, tuple):
+                        url_map[r[0]] = r[1]
+                return url_map
+            finally:
+                if own_client and effective_client is not None:
+                    await effective_client.aclose()
+
+        url_map = {}
+        try:
+            url_map = asyncio.run(_download_images())
+        except Exception:
+            url_map = {}
+
         count = 0
         for idx, item in enumerate(items):
             if not isinstance(item, Message):
@@ -604,10 +635,16 @@ class ExportService:
             hexo = f'---\ntitle: "{_escape_yaml_string(title_text)}"\ndate: {time_str}\ntags: [QQ空间, 说说]\ncategories: [生活记录]\n---\n\n'
             hexo += f"**发布者**: {item.user.username if item.user else '未知'}\n**时间**: {time_str}\n\n{content}\n\n"
             for img_url in item.images:
-                hexo += f"![图片]({img_url})\n\n"
+                embedded = url_map.get(img_url, img_url) if url_map else img_url
+                hexo += f"![图片]({embedded})\n\n"
+            def _render_comment(c, depth=0):
+                indent = "  " * depth
+                child_parts = [_render_comment(child, depth + 1) for child in c.children if child.content]
+                return f"{indent}- {c.display_text()}\n" + "".join(child_parts)
+
             for c in item.comments:
                 if c.content:
-                    hexo += f"> **评论**: {c.display_text()}\n\n"
+                    hexo += _render_comment(c, 0) + "\n"
 
             safe_name = re.sub(r'[<>:"/\\|?*]', '_', f"qzone_post_{idx}_{date_str}")
             try:
@@ -633,8 +670,42 @@ class ExportService:
             return False
 
     @staticmethod
+    def _image_to_data_uri(image_data: bytes, ext: str = ".jpg") -> str:
+        """将图片字节数据转换为 Base64 Data URI，可直接嵌入 Markdown。"""
+        mime_map = {
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+            ".bmp": "image/bmp",
+            ".svg": "image/svg+xml",
+        }
+        mime = mime_map.get(ext.lower(), "image/jpeg")
+        b64 = base64.b64encode(image_data).decode("ascii")
+        return f"data:{mime};base64,{b64}"
+
+    @staticmethod
+    async def _download_as_data_uri(client: httpx.AsyncClient, url: str, ext: str = ".jpg") -> str:
+        """下载图片并返回 Data URI，失败时返回空字符串。"""
+        try:
+            resp = await client.get(url, timeout=60.0, follow_redirects=True)
+            if resp.status_code == 200 and len(resp.content) > 0:
+                # 尝试从响应头获取更准确的 MIME 类型
+                content_type = resp.headers.get("content-type", "")
+                if "png" in content_type:
+                    ext = ".png"
+                elif "gif" in content_type:
+                    ext = ".gif"
+                elif "webp" in content_type:
+                    ext = ".webp"
+                return ExportService._image_to_data_uri(resp.content, ext)
+            return ""
+        except Exception:
+            return ""
+
+    @staticmethod
     def _build_hexo_post_content(item: Message, asset_map: dict) -> str:
-        time_str = item.time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(item.time, datetime) else str(item.time)
         content = _clean_emoji(item.content or "")
 
         lines = []
@@ -681,18 +752,33 @@ class ExportService:
             lines.append("")
 
         if item.comments:
-            lines.append("---")
-            lines.append("")
-            lines.append(f"**💬 评论 ({len(item.comments)})**")
-            lines.append("")
-            for c in item.comments:
+            def _count_all(c):
+                count = 1 if c.content else 0
+                for child in c.children:
+                    count += _count_all(child)
+                return count
+
+            def _render_comment(c, depth=0):
+                rows = []
                 if not c.content:
-                    continue
+                    return rows
                 c_author = c.user.username if c.user else "未知"
                 c_time = c.time.strftime("%Y-%m-%d %H:%M") if isinstance(c.time, datetime) else ""
                 reply_str = f" 回复 @{c.reply_to}" if c.reply_to else ""
                 c_content = _clean_emoji(c.content)
-                lines.append(f"- **{c_author}**{reply_str} ({c_time})：{c_content}")
+                prefix = "  " * depth
+                rows.append(f"{prefix}- **{c_author}**{reply_str} ({c_time})：{c_content}")
+                for child in c.children:
+                    rows.extend(_render_comment(child, depth + 1))
+                return rows
+
+            total = sum(_count_all(c) for c in item.comments)
+            lines.append("---")
+            lines.append("")
+            lines.append(f"**💬 评论 ({total})**")
+            lines.append("")
+            for c in item.comments:
+                lines.extend(_render_comment(c, 0))
             lines.append("")
 
         return "\n".join(lines)
@@ -704,7 +790,6 @@ class ExportService:
         client: Optional[httpx.AsyncClient] = None,
         download_assets: bool = True,
     ):
-        uin = data.now_login_user.uin if data.now_login_user else "unknown"
         output_dir = os.path.join(data.save_path or os.getcwd(), "hexo_blog")
         try:
             os.makedirs(output_dir, exist_ok=True)
@@ -723,13 +808,12 @@ class ExportService:
         vid_fail = 0
 
         try:
-            for idx, item in enumerate(items):
+            for item in items:
                 if not isinstance(item, Message):
                     continue
 
                 time_str = item.time.strftime("%Y-%m-%d %H:%M:%S") if isinstance(item.time, datetime) else str(item.time)
                 date_str = item.time.strftime("%Y-%m-%d") if isinstance(item.time, datetime) else str(item.time)[:10]
-                time_for_name = item.time.strftime("%Y%m%d_%H%M%S") if isinstance(item.time, datetime) else str(item.time)[:19].replace("-", "").replace(":", "").replace(" ", "_")
 
                 content = _clean_emoji(item.content or "")
                 title_text = _slugify(content[:50] if len(content) > 50 else content) or "说说"
@@ -745,7 +829,7 @@ class ExportService:
                 asset_map: dict[str, list[str]] = {"images": [], "videos": []}
 
                 if download_assets:
-                    for img_idx, img_url in enumerate(item.images):
+                    for img_url in item.images:
                         if not img_url or "http" not in img_url:
                             continue
                         ext = ".jpg"
@@ -755,11 +839,9 @@ class ExportService:
                             ext = ".gif"
                         elif ".webp" in img_url.lower():
                             ext = ".webp"
-                        local_name = f"img_{img_idx + 1}{ext}"
-                        local_path = os.path.join(post_dir, local_name)
-                        success = await ExportService._download_file(client, img_url, local_path)
-                        if success:
-                            asset_map["images"].append(local_name)
+                        data_uri = await ExportService._download_as_data_uri(client, img_url, ext)
+                        if data_uri:
+                            asset_map["images"].append(data_uri)
                             img_ok += 1
                         else:
                             asset_map["images"].append(img_url)
@@ -828,8 +910,8 @@ class ExportService:
 
         log(
             f"Hexo博客导出完成！共 {count} 篇 | "
-            f"图片: {img_ok}成功/{img_fail}失败 | "
-            f"视频: {vid_ok}成功/{vid_fail}失败 | "
+            f"图片: {img_ok}内嵌成功/{img_fail}失败 | "
+            f"视频: {vid_ok}下载成功/{vid_fail}失败 | "
             f"输出目录: {output_dir}",
             "success",
         )

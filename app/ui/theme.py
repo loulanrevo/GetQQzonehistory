@@ -6,38 +6,56 @@ import flet as ft
 class NotionTheme:
     SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".qzone_history_settings.json")
 
-    FONT_FAMILY = "'Microsoft YaHei', 'Segoe UI Emoji', '微软雅黑', sans-serif"
+    FONT_FAMILY = "Microsoft YaHei"
+    # emoji 回退字体：主字体找不到 emoji 字形时按顺序回退
+    FONT_FAMILY_FALLBACKS = [
+        "Segoe UI Emoji",      # Windows
+        "Apple Color Emoji",   # macOS
+        "Noto Color Emoji",    # Linux / Android
+        "Segoe UI Symbol",     # Windows 旧符号
+    ]
 
+    # 暖色系统一风格（参考 warm-dashboard.tsx）
+    # 设计原则：teal 为唯一主强调色，所有交互态（焦点/选中/激活）统一对齐 teal
     COLORS = {
         "text": "#37352f",
-        "background": "#f7f6f3",
+        "background": "#faf8f5",
         "surface": "#ffffff",
-        "hover": "#f1f1ef",
-        "active": "#e8e7e3",
-        "selected": "#e9e9e7",
-        "blue": "#2eaadc",
-        "blue_bg": "#e3f2fa",
+        "hover": "#f4f0ea",
+        "active": "#efeae3",
+        "selected": "#e8f2f1",
+        # 主强调色（统一）：所有按钮、焦点、选中、进度、链接均使用 teal
+        "blue": "#4a9d9a",          # 保留键名兼容旧代码，值对齐 teal
+        "blue_bg": "#e8f2f1",        # 对齐 teal_bg
         "red": "#eb5757",
         "red_bg": "#fce4e4",
-        "teal": "#0f7b6c",
-        "teal_bg": "#e2f3f0",
-        "yellow": "#dfab01",
-        "yellow_bg": "#fef9ec",
-        "orange": "#c25d1c",
+        "teal": "#4a9d9a",
+        "teal_hover": "#3f8785",
+        "teal_bg": "#e8f2f1",
+        # 暖色辅助色板（用于数据可视化分类）
+        "yellow": "#e8b86d",
+        "yellow_bg": "#fdf6ea",
+        "orange": "#c17767",
+        "coral": "#c17767",
+        "coral_bg": "#f7ece9",
+        "sage": "#6b8e8e",
+        "sage_bg": "#eef2f1",
+        "gold": "#e8b86d",
+        "gold_bg": "#fdf6ea",
         "pink": "#db6a8b",
         "purple": "#a083ff",
         "purple_bg": "#efedfe",
-        "border": "rgba(55, 53, 47, 0.09)",
-        "border_strong": "#e3e2e0",
-        "border_focus": "#2eaadc",
+        "border": "rgba(55, 53, 47, 0.08)",
+        "border_strong": "#efeae3",
+        "border_focus": "#4a9d9a",
         "text_primary": "#37352f",
-        "text_secondary": "#787774",
+        "text_secondary": "#5c5a55",
         "text_muted": "#9b9a97",
         "text_placeholder": "#b4b4b0",
-        "success": "#0f7b6c",
+        "success": "#4a9d9a",
         "warning": "#d97706",
-        "error": "#eb5757",
-        "shadow": "rgba(55, 53, 47, 0.08)",
+        "error": "#c17767",
+        "shadow": "rgba(55, 53, 47, 0.06)",
         "overlay": "rgba(55, 53, 47, 0.04)",
     }
 
@@ -59,6 +77,7 @@ class NotionTheme:
         "sm": 4,
         "md": 6,
         "lg": 8,
+        "xl": 12,
         "pill": 100,
     }
 
@@ -94,17 +113,21 @@ class NotionTheme:
     def _active_bg(self):
         return self.COLORS["active"]
 
+    def card_shadow(self):
+        """卡片柔和阴影：暖色基调，低对比，仅提供轻微浮起感。"""
+        return ft.BoxShadow(
+            blur_radius=10,
+            spread_radius=0,
+            color=self.COLORS["shadow"],
+            offset=ft.Offset(0, 1),
+        )
+
     def card(self, radius: str = "md") -> dict:
         return {
             "bgcolor": self.COLORS["surface"],
             "border_radius": self.RADIUS[radius],
             "border": ft.Border.all(1, self.COLORS["border_strong"]),
-            "shadow": ft.BoxShadow(
-                spread_radius=0,
-                blur_radius=1,
-                color=self.COLORS["shadow"],
-                offset=ft.Offset(0, 1),
-            ),
+            "shadow": self.card_shadow(),
         }
 
     def block_card(self) -> dict:
@@ -112,17 +135,12 @@ class NotionTheme:
             "bgcolor": self.COLORS["surface"],
             "border_radius": self.RADIUS["md"],
             "border": ft.Border.all(1, self.COLORS["border_strong"]),
-            "shadow": ft.BoxShadow(
-                spread_radius=0,
-                blur_radius=1,
-                color=self.COLORS["shadow"],
-                offset=ft.Offset(0, 1),
-            ),
+            "shadow": self.card_shadow(),
         }
 
     def sidebar_container(self) -> dict:
         return {
-            "bgcolor": self.COLORS["background"],
+            "bgcolor": self.COLORS["surface"],
             "border_radius": 0,
             "border": ft.Border(
                 top=ft.BorderSide(0, ft.Colors.TRANSPARENT),
@@ -144,16 +162,21 @@ class NotionTheme:
         return {
             "style": ft.ButtonStyle(
                 bgcolor={
-                    ft.ControlState.DEFAULT: self.COLORS["text"],
-                    ft.ControlState.HOVERED: "#2d2b27",
-                    ft.ControlState.PRESSED: "#1f1e1b",
+                    ft.ControlState.DEFAULT: self.COLORS["teal"],
+                    ft.ControlState.HOVERED: "#3f8785",
+                    ft.ControlState.PRESSED: "#357371",
                 },
                 color={ft.ControlState.DEFAULT: "#FFFFFF"},
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
                 padding=ft.Padding(left=16, right=16, top=8, bottom=8),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_500,
+                    font_family=self.FONT_FAMILY,
+                    font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+                ),
             ),
         }
 
@@ -173,7 +196,12 @@ class NotionTheme:
                 padding=ft.Padding(left=16, right=16, top=8, bottom=8),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_400,
+                    font_family=self.FONT_FAMILY,
+                    font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+                ),
                 side=ft.BorderSide(1, self.COLORS["border_strong"]),
             ),
         }
@@ -193,7 +221,12 @@ class NotionTheme:
                 padding=ft.Padding(left=10, right=10, top=6, bottom=6),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_400,
+                    font_family=self.FONT_FAMILY,
+                    font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+                ),
             ),
         }
 
@@ -209,55 +242,65 @@ class NotionTheme:
                 padding=ft.Padding(left=10, right=10, top=6, bottom=6),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_400,
+                    font_family=self.FONT_FAMILY,
+                    font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+                ),
             ),
         }
 
     def icon_button(self) -> dict:
+        """图标按钮：透明背景，悬停时浅暖灰背景，无边框无阴影。"""
         return {
             "style": ft.ButtonStyle(
                 bgcolor={
-                    ft.ControlState.DEFAULT: ft.Colors.with_opacity(0.0, self.COLORS["surface"]),
+                    ft.ControlState.DEFAULT: ft.Colors.TRANSPARENT,
                     ft.ControlState.HOVERED: self._hover_bg(),
                 },
                 shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
-                padding=8,
+                padding=4,
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
             ),
         }
 
     def sidebar_item(self, is_active: bool = False) -> dict:
+        """侧边栏项：无边框，激活态用 teal 软背景 + teal 文字，悬停用浅暖灰背景。"""
         if is_active:
-            return {
-                "style": ft.ButtonStyle(
-                    bgcolor={
-                        ft.ControlState.DEFAULT: self.COLORS["selected"],
-                        ft.ControlState.HOVERED: self._active_bg(),
-                    },
-                    color={ft.ControlState.DEFAULT: self.COLORS["text_primary"]},
-                    shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
-                    padding=ft.Padding(left=10, right=10, top=7, bottom=7),
-                    elevation=0,
-                    animation_duration=self.TRANSITION_MS,
-                    text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
-                ),
+            bgcolor = {
+                ft.ControlState.DEFAULT: self.COLORS["teal_bg"],
+                ft.ControlState.HOVERED: "#dfeceb",
+                ft.ControlState.PRESSED: "#d4e6e5",
+            }
+            color = {
+                ft.ControlState.DEFAULT: self.COLORS["teal"],
+                ft.ControlState.HOVERED: self.COLORS["teal"],
+            }
+        else:
+            bgcolor = {
+                ft.ControlState.DEFAULT: ft.Colors.with_opacity(0.0, self.COLORS["surface"]),
+                ft.ControlState.HOVERED: self._hover_bg(),
+            }
+            color = {
+                ft.ControlState.DEFAULT: self.COLORS["text_secondary"],
+                ft.ControlState.HOVERED: self.COLORS["text_primary"],
             }
         return {
             "style": ft.ButtonStyle(
-                bgcolor={
-                    ft.ControlState.DEFAULT: ft.Colors.with_opacity(0.0, self.COLORS["surface"]),
-                    ft.ControlState.HOVERED: self._hover_bg(),
-                },
-                color={
-                    ft.ControlState.DEFAULT: self.COLORS["text_secondary"],
-                    ft.ControlState.HOVERED: self.COLORS["text_primary"],
-                },
-                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["sm"]),
+                bgcolor=bgcolor,
+                color=color,
+                shape=ft.RoundedRectangleBorder(radius=self.RADIUS["md"]),
                 padding=ft.Padding(left=10, right=10, top=7, bottom=7),
                 elevation=0,
                 animation_duration=self.TRANSITION_MS,
-                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_400),
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_500 if is_active else ft.FontWeight.W_400,
+                    font_family=self.FONT_FAMILY,
+                    font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+                ),
             ),
         }
 
@@ -265,15 +308,29 @@ class NotionTheme:
         return {
             "border_radius": self.RADIUS["sm"],
             "border_color": self.COLORS["border_strong"],
-            "focused_border_color": self.COLORS["blue"],
+            "focused_border_color": self.COLORS["teal"],
             "text_size": 14,
             "bgcolor": self.COLORS["surface"],
-            "cursor_color": self.COLORS["blue"],
-            "selection_color": ft.Colors.with_opacity(0.15, self.COLORS["blue"]),
+            "cursor_color": self.COLORS["teal"],
+            "selection_color": ft.Colors.with_opacity(0.15, self.COLORS["teal"]),
             "color": self.COLORS["text_primary"],
-            "hint_style": ft.TextStyle(size=14, color=self.COLORS["text_placeholder"]),
-            "text_style": ft.TextStyle(size=14),
-            "label_style": ft.TextStyle(size=12, color=self.COLORS["text_muted"]),
+            "hint_style": ft.TextStyle(
+                size=14,
+                color=self.COLORS["text_placeholder"],
+                font_family=self.FONT_FAMILY,
+                font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+            ),
+            "text_style": ft.TextStyle(
+                size=14,
+                font_family=self.FONT_FAMILY,
+                font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+            ),
+            "label_style": ft.TextStyle(
+                size=12,
+                color=self.COLORS["text_muted"],
+                font_family=self.FONT_FAMILY,
+                font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+            ),
             "content_padding": ft.Padding(left=12, right=12, top=12, bottom=12),
         }
 
@@ -281,7 +338,7 @@ class NotionTheme:
         return ft.Divider(height=1, color=self.COLORS["border_strong"], thickness=0.5)
 
     def badge(self, text: str, color: str | None = None) -> ft.Container:
-        c = color or self.COLORS["blue"]
+        c = color or self.COLORS["teal"]
         return ft.Container(
             content=self.text(text, size=11, weight=ft.FontWeight.W_400, color=c),
             padding=ft.Padding(left=6, right=6, top=2, bottom=2),
@@ -290,7 +347,7 @@ class NotionTheme:
         )
 
     def callout(self, text: str, icon=None, color: str | None = None, variant: str = "default") -> ft.Container:
-        c = color or self.COLORS["blue"]
+        c = color or self.COLORS["teal"]
         bg_map = {
             "default": ft.Colors.with_opacity(0.04, c),
             "light": self.COLORS["background"],
@@ -376,11 +433,33 @@ class NotionTheme:
         )
 
     def flet_theme(self) -> ft.Theme:
+        # 为所有主题文字样式注入 emoji 回退
+        fallback_text_style = ft.TextStyle(
+            font_family=self.FONT_FAMILY,
+            font_family_fallback=self.FONT_FAMILY_FALLBACKS,
+        )
         return ft.Theme(
             font_family=self.FONT_FAMILY,
-            color_scheme_seed=self.COLORS["text"],
+            text_theme=ft.TextTheme(
+                display_large=fallback_text_style,
+                display_medium=fallback_text_style,
+                display_small=fallback_text_style,
+                headline_large=fallback_text_style,
+                headline_medium=fallback_text_style,
+                headline_small=fallback_text_style,
+                title_large=fallback_text_style,
+                title_medium=fallback_text_style,
+                title_small=fallback_text_style,
+                body_large=fallback_text_style,
+                body_medium=fallback_text_style,
+                body_small=fallback_text_style,
+                label_large=fallback_text_style,
+                label_medium=fallback_text_style,
+                label_small=fallback_text_style,
+            ),
+            color_scheme_seed=self.COLORS["teal"],
             color_scheme=ft.ColorScheme(
-                primary=self.COLORS["text"],
+                primary=self.COLORS["teal"],
                 on_primary="#FFFFFF",
                 secondary=self.COLORS["text_muted"],
                 surface=self.COLORS["surface"],
@@ -399,8 +478,8 @@ class NotionTheme:
     def ios_style_switch(self, value: bool, on_change) -> ft.Switch:
         return ft.Switch(
             value=value,
-            active_color=self.COLORS["blue"],
-            active_track_color=ft.Colors.with_opacity(0.25, self.COLORS["blue"]),
+            active_color=self.COLORS["teal"],
+            active_track_color=ft.Colors.with_opacity(0.25, self.COLORS["teal"]),
             inactive_track_color=ft.Colors.with_opacity(0.12, self.COLORS["text_muted"]),
             on_change=on_change,
         )
@@ -411,6 +490,7 @@ class NotionTheme:
             size=size,
             color=color or self.COLORS["text_primary"],
             font_family=self.FONT_FAMILY,
+            font_family_fallback=self.FONT_FAMILY_FALLBACKS,
             weight=weight or ft.FontWeight.W_400,
             **kwargs
         )

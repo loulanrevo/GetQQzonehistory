@@ -1828,6 +1828,10 @@ def _format_display_text(text: str | None) -> str:
 
     def _replace_emoji(match: re.Match) -> str:
         code = match.group(1)
+        # 优先使用本地 emoji 映射，避免远程表情图片在 Web/受限网络下加载失败
+        emoji = _QZONE_EMOJI_FALLBACKS.get(code)
+        if emoji:
+            return emoji
         url = _QZONE_EMOJI_URL_TEMPLATE.format(code=code)
         return f"![{code}]({url})"
 
@@ -1836,13 +1840,43 @@ def _format_display_text(text: str | None) -> str:
 
 
 def _selectable_body_text(text: str | None, size: int = 14, color: str | None = None, expand: bool = False) -> ft.Markdown:
+    # 正文样式中加入 emoji 字体回退，避免部分 emoji 显示为方框
+    base_style = ft.TextStyle(
+        font_family=theme.FONT_FAMILY,
+        font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+        size=size,
+        color=color,
+    )
     return ft.Markdown(
         _format_display_text(text),
         selectable=True,
         expand=expand,
         extension_set=ft.MarkdownExtensionSet.COMMON_MARK,
-        code_theme="monokai-sublime",
-        code_style=ft.TextStyle(font_family="Consolas, monospace"),
+        code_theme=ft.MarkdownCodeTheme.MONOKAI_SUBLIME,
+        md_style_sheet=ft.MarkdownStyleSheet(
+            p_text_style=base_style,
+            list_bullet_text_style=base_style,
+            strong_text_style=ft.TextStyle(
+                font_family=theme.FONT_FAMILY,
+                font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+                size=size,
+                color=color,
+                weight=ft.FontWeight.BOLD,
+            ),
+            em_text_style=ft.TextStyle(
+                font_family=theme.FONT_FAMILY,
+                font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+                size=size,
+                color=color,
+                italic=True,
+            ),
+            a_text_style=ft.TextStyle(
+                font_family=theme.FONT_FAMILY,
+                font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+                size=size,
+                color=theme.COLORS["teal"],
+            ),
+        ),
     )
 
 
@@ -1871,7 +1905,7 @@ class PaginatedList(ft.Column):
             ImageCache.set_client(http_client)
 
         self.content_area = ft.Column(spacing=6, expand=True, scroll=ft.ScrollMode.AUTO)
-        self.page_info = theme.text(size=12, color=theme.COLORS["text_muted"])
+        self.page_info = theme.text(value="", size=12, color=theme.COLORS["text_muted"])
         self.page_input = ft.TextField(
             label="跳转",
             width=60,
@@ -1880,9 +1914,14 @@ class PaginatedList(ft.Column):
             text_align=ft.TextAlign.CENTER,
             border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
             border_color=theme.COLORS["border_strong"],
-            focused_border_color=theme.COLORS["blue"],
+            focused_border_color=theme.COLORS["teal"],
             bgcolor=theme.COLORS["surface"],
-            cursor_color=theme.COLORS["blue"],
+            cursor_color=theme.COLORS["teal"],
+            text_style=ft.TextStyle(
+                size=12,
+                font_family=theme.FONT_FAMILY,
+                font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+            ),
         )
 
         export_items = [
@@ -1893,11 +1932,11 @@ class PaginatedList(ft.Column):
         if self.data and len(self.data) > 0 and isinstance(self.data[0], Message):
             export_items.append(ft.PopupMenuItem(content=theme.text("导出 HTML", size=13), on_click=self._export_html))
             export_items.append(ft.PopupMenuItem(content=theme.text("导出 QQ空间网页版", size=13), on_click=self._export_qzone_webpage))
-            export_items.append(ft.PopupMenuItem(content=theme.text("导出 Hexo (仅链接)", size=13), on_click=self._export_hexo))
+            export_items.append(ft.PopupMenuItem(content=theme.text("导出 Hexo (图片内嵌)", size=13), on_click=self._export_hexo))
             export_items.append(
                 ft.PopupMenuItem(
-                    content=theme.text("导出 Hexo 博客 (下载图片/视频)", size=13),
-                    on_click=lambda e: self.page.run_task(self._export_hexo_full),
+                    content=theme.text("导出 Hexo 博客 (图片内嵌+视频下载)", size=13),
+                    on_click=lambda _e: self.page.run_task(self._export_hexo_full),  # type: ignore[attr-defined]
                 )
             )
 
@@ -1916,6 +1955,10 @@ class PaginatedList(ft.Column):
                     ft.ControlState.HOVERED: theme.COLORS["hover"],
                 },
                 animation_duration=theme.TRANSITION_MS,
+                text_style=ft.TextStyle(
+                    font_family=theme.FONT_FAMILY,
+                    font_family_fallback=theme.FONT_FAMILY_FALLBACKS,
+                ),
             ),
         )
 
@@ -2044,6 +2087,17 @@ class PaginatedList(ft.Column):
                     border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 ),
             )
+            if self.http_client and user.avatar_url:
+                async def _load_avatar(url=user.avatar_url, widget=avatar_img):
+                    try:
+                        data_uri = await ImageCache.get_image_data_uri(url)
+                        if data_uri != url and widget.page:
+                            widget.src = data_uri
+                            widget.update()
+                    except Exception:
+                        pass
+                if self.page:
+                    self.page.run_task(_load_avatar)  # type: ignore[attr-defined]
             return ft.Container(
                 content=ft.Row(
                     controls=[
@@ -2060,7 +2114,7 @@ class PaginatedList(ft.Column):
                             controls=[
                                 theme.text(user.username, size=14, weight=ft.FontWeight.W_400, color=theme.COLORS["text_primary"]),
                                 theme.text(f"QQ: {user.uin}", size=12, color=theme.COLORS["text_secondary"]),
-                                theme.text(user.link, size=12, color=theme.COLORS["blue"]),
+                                theme.text(user.link, size=12, color=theme.COLORS["teal"]),
                             ],
                             alignment=ft.MainAxisAlignment.CENTER,
                             spacing=2,
@@ -2110,6 +2164,17 @@ class PaginatedList(ft.Column):
                     border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
                 ),
             )
+            if self.http_client and msg.user.avatar_url:
+                async def _load_avatar(url=msg.user.avatar_url, widget=avatar_img):
+                    try:
+                        data_uri = await ImageCache.get_image_data_uri(url)
+                        if data_uri != url and widget.page:
+                            widget.src = data_uri
+                            widget.update()
+                    except Exception:
+                        pass
+                if self.page:
+                    self.page.run_task(_load_avatar)  # type: ignore[attr-defined]
             avatar_col.append(
                 ft.Container(
                     content=avatar_img,
@@ -2145,12 +2210,23 @@ class PaginatedList(ft.Column):
                 def _show_img(_, url=img_url):
                     if not self.page:
                         return
+                    full_img = ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT)
                     dlg = ft.AlertDialog(
                         modal=False,
                         title=theme.text("查看大图"),
-                        content=ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT),
+                        content=full_img,
                     )
                     self.page.show_dialog(dlg)
+                    if self.http_client:
+                        async def _load_full_image(image_url=url, widget=full_img):
+                            try:
+                                data_uri = await ImageCache.get_image_data_uri(image_url)
+                                if data_uri != image_url and widget.page:
+                                    widget.src = data_uri
+                                    widget.update()
+                            except Exception:
+                                pass
+                        self.page.run_task(_load_full_image)  # type: ignore[attr-defined]
 
                 status_badge = ft.Container(
                     content=theme.text("", size=9, color="#FFFFFF", weight=ft.FontWeight.W_400),
@@ -2230,19 +2306,19 @@ class PaginatedList(ft.Column):
                 if self.http_client:
                     async def _load_cached_image(url=img_url, widget=img_widget, badge=status_badge):
                         try:
-                            result = await ImageCache.get_image_path(url)
-                            if result.is_cached and widget.page:
-                                widget.src = result.path
+                            data_uri = await ImageCache.get_image_data_uri(url)
+                            if data_uri != url and widget.page:
+                                widget.src = data_uri
                                 widget.update()
-                            elif not result.download_success and badge.page:
-                                badge.content.value = "下载失败"
+                            elif data_uri == url and badge.page:
+                                badge.content.value = "下载失败"  # type: ignore[union-attr]
                                 badge.bgcolor = theme.COLORS["error"]
                                 badge.visible = True
                                 badge.update()
                         except Exception:
                             pass
                     if self.page:
-                        self.page.run_task(_load_cached_image)
+                        self.page.run_task(_load_cached_image)  # type: ignore[attr-defined]
 
             if img_controls:
                 img_row = ft.Row(
@@ -2280,23 +2356,35 @@ class PaginatedList(ft.Column):
                 video_content_controls = []
 
                 if vid_cover:
+                    cover_img = ft.Image(
+                        src=vid_cover,
+                        fit=ft.BoxFit.COVER,
+                        width=100,
+                        height=100,
+                        border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                        error_content=ft.Container(
+                            content=ft.Icon(ft.Icons.SLOW_MOTION_VIDEO_ROUNDED, size=48, color=theme.COLORS["text_muted"]),
+                            width=100,
+                            height=100,
+                            alignment=ft.Alignment.CENTER,
+                            bgcolor=theme.COLORS["surface"],
+                            border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
+                        ),
+                    )
+                    if self.http_client:
+                        async def _load_cover(url=vid_cover, widget=cover_img):
+                            try:
+                                data_uri = await ImageCache.get_image_data_uri(url)
+                                if data_uri != url and widget.page:
+                                    widget.src = data_uri
+                                    widget.update()
+                            except Exception:
+                                pass
+                        if self.page:
+                            self.page.run_task(_load_cover)  # type: ignore[attr-defined]
                     video_content_controls.append(
                         ft.Container(
-                            content=ft.Image(
-                                src=vid_cover,
-                                fit=ft.BoxFit.COVER,
-                                width=100,
-                                height=100,
-                                border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
-                                error_content=ft.Container(
-                                    content=ft.Icon(ft.Icons.SLOW_MOTION_VIDEO_ROUNDED, size=48, color=theme.COLORS["text_muted"]),
-                                    width=100,
-                                    height=100,
-                                    alignment=ft.Alignment.CENTER,
-                                    bgcolor=theme.COLORS["surface"],
-                                    border_radius=ft.BorderRadius.all(theme.RADIUS["sm"]),
-                                ),
-                            ),
+                            content=cover_img,
                             width=100,
                             height=100,
                             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
@@ -2394,12 +2482,23 @@ class PaginatedList(ft.Column):
             def _show_img(_, url=img_url):
                 if not self.page:
                     return
+                full_img = ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT)
                 dlg = ft.AlertDialog(
                     modal=False,
                     title=theme.text("查看大图"),
-                    content=ft.Image(src=url, height=520, fit=ft.BoxFit.FIT_HEIGHT),
+                    content=full_img,
                 )
                 self.page.show_dialog(dlg)
+                if self.http_client:
+                    async def _load_full_image(image_url=url, widget=full_img):
+                        try:
+                            data_uri = await ImageCache.get_image_data_uri(image_url)
+                            if data_uri != image_url and widget.page:
+                                widget.src = data_uri
+                                widget.update()
+                        except Exception:
+                            pass
+                    self.page.run_task(_load_full_image)  # type: ignore[attr-defined]
 
             status_badge = ft.Container(
                 content=theme.text("", size=8, color="#FFFFFF", weight=ft.FontWeight.W_400),
@@ -2473,25 +2572,25 @@ class PaginatedList(ft.Column):
             if self.http_client:
                 async def _load_cached_image(url=img_url, widget=img_widget, badge=status_badge):
                     try:
-                        result = await ImageCache.get_image_path(url)
-                        if result.is_cached and widget.page:
-                            widget.src = result.path
+                        data_uri = await ImageCache.get_image_data_uri(url)
+                        if data_uri != url and widget.page:
+                            widget.src = data_uri
                             widget.update()
-                        elif not result.download_success and badge.page:
-                            badge.content.value = "下载失败"
+                        elif data_uri == url and badge.page:
+                            badge.content.value = "下载失败"  # type: ignore[union-attr]
                             badge.bgcolor = theme.COLORS["error"]
                             badge.visible = True
                             badge.update()
                     except Exception:
                         pass
                 if self.page:
-                    self.page.run_task(_load_cached_image)
+                    self.page.run_task(_load_cached_image)  # type: ignore[attr-defined]
 
         return img_controls
 
     def _build_comment_tree(self, comments: list, depth: int = 0) -> list:
         _DEPTH_STYLES = [
-            (ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, theme.COLORS["blue"], 13, 0),
+            (ft.Icons.CHAT_BUBBLE_OUTLINE_ROUNDED, theme.COLORS["teal"], 13, 0),
             (ft.Icons.SUBDIRECTORY_ARROW_RIGHT_ROUNDED, theme.COLORS["purple"], 12, 16),
             (ft.Icons.SUBDIRECTORY_ARROW_RIGHT_ROUNDED, theme.COLORS["text_muted"], 12, 32),
         ]
@@ -2584,7 +2683,7 @@ class PaginatedList(ft.Column):
 
     def _export_hexo(self, _):
         try:
-            ExportService.export_hexo_markdown(self.qzone_data, self.data)
+            ExportService.export_hexo_markdown(self.qzone_data, self.data, self.http_client)
             log("Hexo导出完成（仅链接版本）", "success")
         except Exception as ex:
             log(f"导出Hexo失败: {ex}", "error")

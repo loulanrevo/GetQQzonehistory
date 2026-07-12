@@ -453,26 +453,67 @@ def _has_more_content(item: dict) -> bool:
 
 
 def _apply_detail_content(msg: Message, detail: dict, raw_response: dict | None = None) -> bool:
+    """将详情接口返回的内容应用到消息对象。
+
+    采用保守更新策略：只有新内容明显更长、或旧内容明显截断而新内容不截断时
+    才更新，避免已有完整内容因格式差异（空白、HTML 转义等）被反复覆盖。
+
+    完整性判定优化：
+    - 当详情内容长度 <= 列表内容长度时，说明列表接口已经返回了完整内容，
+      即使 API 标记 has_more_con=1 也是误报，应标记为已完整。
+    - 只有当详情内容明显更长（差值 >= 5 字符）时才认为详情提供了更多内容。
+    """
     full_content = _extract_message_content(detail)
     if not full_content and raw_response:
         full_content = _extract_message_content(raw_response)
     if not full_content:
         return False
 
-    original_len = len(msg.content or "")
-    # 只要详情API返回的内容和当前内容不同，就更新
-    # 因为即使长度相同，内容也可能不同（比如截断标记被移除）
-    if not msg.content or len(full_content) > original_len or full_content != (msg.content or ""):
-        log(f"[详情] 内容更新: {original_len}字 -> {len(full_content)}字", "debug")
-        msg.content = full_content
-        api_says_full = not _has_more_content(detail) and not _has_more_content(raw_response or {})
-        heuristic_truncated = _looks_truncated(full_content)
-        msg.has_full_content = api_says_full and not heuristic_truncated
-        return True
+    original_content = msg.content or ""
+    original_len = len(original_content)
+    new_len = len(full_content)
 
     api_says_full = not _has_more_content(detail) and not _has_more_content(raw_response or {})
-    heuristic_truncated = _looks_truncated(msg.content or "")
-    msg.has_full_content = api_says_full and not heuristic_truncated
+    new_looks_truncated = _looks_truncated(full_content)
+    old_looks_truncated = _looks_truncated(original_content)
+
+    # 关键优化：如果详情内容不比列表内容长（差值 < 5 字符），
+    # 说明列表接口已经返回了完整内容，has_more_con 是 API 误报。
+    # 此时直接标记为完整，避免后续重复请求详情。
+    detail_not_longer = new_len <= original_len + 5
+
+    should_update = False
+    if not original_content:
+        # 本地没有内容，直接采用新内容
+        should_update = True
+    elif new_len > original_len + 5:
+        # 新内容明显更长（差值 > 5），认为更完整
+        should_update = True
+    elif old_looks_truncated and not new_looks_truncated:
+        # 旧内容看起来被截断，新内容没有截断标记，更新
+        should_update = True
+    elif new_len == original_len and full_content != original_content:
+        # 长度相同但文本不同：优先选择不含截断标记的
+        if old_looks_truncated and not new_looks_truncated:
+            should_update = True
+
+    if should_update:
+        log(f"[详情] 内容更新: {original_len}字 -> {new_len}字", "debug")
+        msg.content = full_content
+        # 完整性判定：如果详情内容不比列表长，说明列表已是完整内容
+        # 即使 API 说 has_more_con=1，也认为是误报
+        if detail_not_longer:
+            msg.has_full_content = not new_looks_truncated
+        else:
+            msg.has_full_content = api_says_full and not new_looks_truncated
+        return True
+
+    # 没有更新内容，但修正完整内容标记
+    # 如果详情内容不比列表长，说明列表已是完整内容
+    if detail_not_longer:
+        msg.has_full_content = not old_looks_truncated
+    else:
+        msg.has_full_content = api_says_full and not old_looks_truncated
     return False
 
 
@@ -1189,12 +1230,134 @@ def smart_merge_messages(primary_msgs: list[Message], secondary_msgs: list[Messa
     return result
 
 
+async def fetch_message_list_only(
+    client: httpx.AsyncClient,
+    cookies: dict,
+    login_uin: str,
+    progress_callback: Optional[Callable] = None,
+) -> list[Message]:
+    """仅获取说说列表（不触发详情补全）。
+
+    与 fetch_all_messages 的区别：
+    - 只拉取列表分页，不对截断说说调用详情接口
+    - 返回的消息可能包含截断内容（has_full_content=False）
+    - 供 IncrementalDownloader 做真正的增量对比，避免每次同步都全量重抓详情
+
+    详情补全由调用方（IncrementalDownloader.sync_messages）按需触发，
+    只对"本地缺失完整内容"的消息请求详情，大幅减少 API 调用次数。
+    """
+    is_valid, err_msg = _validate_cookies(cookies)
+    if not is_valid:
+        log_error_with_trace(f"获取说说列表失败: {err_msg}")
+        return []
+
+    log_section("获取说说列表(仅列表)")
+    all_msgs: list[Message] = []
+    pos = 0
+    empty_count = 0
+    total_in_api = 0
+    page_num = 0
+    rate_limit_retries = 0
+    MAX_RATE_LIMIT_RETRIES = 10
+
+    log_step("批量获取", f"开始获取说说列表数据 | 每页{cfg.PAGE_SIZE}条")
+
+    while True:
+        data = await fetch_messages(client, cookies, pos=pos, num=cfg.PAGE_SIZE)
+        if data is None:
+            empty_count += 1
+            if empty_count >= cfg.MAX_EMPTY_PAGES:
+                log_error_with_trace(f"连续{cfg.MAX_EMPTY_PAGES}次请求失败，停止获取说说列表")
+                break
+            pos += cfg.PAGE_SIZE
+            continue
+
+        code = data.get("code", -1)
+        if code != 0:
+            msg = data.get("message", "")
+            log(f"[API错误] 说说列表返回错误 code={code}, msg={msg}, pos={pos}", "error")
+
+            if "使用人数过多" in msg or "频繁" in msg or "限制" in msg:
+                rate_limit_retries += 1
+                if rate_limit_retries >= MAX_RATE_LIMIT_RETRIES:
+                    log_error_with_trace(f"限流重试已达{MAX_RATE_LIMIT_RETRIES}次上限，停止获取说说列表")
+                    break
+                retry_delay = cfg.RETRY_DELAY_BASE * (2 ** min(rate_limit_retries, 5))
+                log(f"[API限流] 说说列表被限流 pos={pos}，将在{retry_delay} 秒后重试 ({rate_limit_retries}/{MAX_RATE_LIMIT_RETRIES})", "warning")
+                await asyncio.sleep(retry_delay)
+                continue
+
+            empty_count += 1
+            if empty_count >= cfg.MAX_EMPTY_PAGES:
+                break
+            pos += cfg.PAGE_SIZE
+            continue
+
+        rate_limit_retries = 0
+
+        msglist = data.get("msglist", [])
+        total_in_api = data.get("total", total_in_api)
+        more = data.get("more", "")
+
+        if not msglist:
+            empty_count += 1
+            if empty_count >= cfg.MAX_EMPTY_PAGES:
+                log(f"[完成] 说说列表获取完毕，共{len(all_msgs)}条", "info")
+                break
+            if not _has_more_pages(more, total=total_in_api, fetched=len(all_msgs)):
+                break
+            pos += cfg.PAGE_SIZE
+            continue
+
+        empty_count = 0
+        page_num += 1
+        page_count = 0
+
+        for item in msglist:
+            msg = _parse_msglist_item(item)
+            if msg:
+                all_msgs.append(msg)
+                page_count += 1
+
+        time_info = ""
+        times_in_page = [m.time for m in all_msgs[-page_count:] if m.time]
+        if times_in_page:
+            time_info = f" | {max(times_in_page).strftime('%Y-%m-%d')} ~ {min(times_in_page).strftime('%Y-%m-%d')}"
+
+        log_progress(len(all_msgs), total_in_api or len(all_msgs), f"第{page_num}页获取{page_count}条{time_info}")
+
+        if progress_callback:
+            await progress_callback(len(all_msgs), pos, page_count)
+
+        if not _has_more_pages(more, total=total_in_api, fetched=len(all_msgs)):
+            break
+
+        pos += cfg.PAGE_SIZE
+        await asyncio.sleep(0.5)
+
+    if all_msgs:
+        times = [m.time for m in all_msgs if m.time]
+        if times:
+            log(f"[完成] 说说列表获取完成！共{len(all_msgs)}条 | 时间范围: {max(times).strftime('%Y-%m-%d')} ~ {min(times).strftime('%Y-%m-%d')}", "success")
+
+        need_expand_count = sum(1 for m in all_msgs if m.topic_id and not m.has_full_content)
+        if need_expand_count > 0:
+            log(f"[列表] 其中 {need_expand_count} 条可能需要详情补全（由增量同步按需处理）", "info")
+
+    return all_msgs
+
+
 async def fetch_all_messages(
     client: httpx.AsyncClient,
     cookies: dict,
     login_uin: str,
     progress_callback: Optional[Callable] = None,
 ) -> list[Message]:
+    """获取说说列表并自动补全详情（全量模式）。
+
+    保留用于首次全量获取或不使用增量缓存的场景。
+    增量同步请优先使用 fetch_message_list_only + IncrementalDownloader.sync_messages。
+    """
     is_valid, err_msg = _validate_cookies(cookies)
     if not is_valid:
         log_error_with_trace(f"获取说说列表失败: {err_msg}")

@@ -9,6 +9,7 @@ if _project_root not in sys.path:
 import flet as ft
 
 from app.ui.app import QzoneApp
+from app.ui.theme import theme
 from app.utils.logger import log, log_section, log_error_with_trace
 
 
@@ -40,11 +41,11 @@ async def main(page: ft.Page):
                         ft.Container(height=100),
                         ft.Icon(ft.Icons.ERROR_OUTLINE_ROUNDED, size=48, color="#FF453A"),
                         ft.Container(height=16),
-                        ft.Text("应用启动失败", size=24, weight=ft.FontWeight.W_700),
+                        theme.text("应用启动失败", size=24, weight=ft.FontWeight.W_700),
                         ft.Container(height=8),
-                        ft.Text(str(ex), size=14, color="#FF453A", selectable=True),
+                        theme.text(str(ex), size=14, color="#FF453A", selectable=True),
                         ft.Container(height=16),
-                        ft.Text("请查看日志文件获取详细信息", size=13, color="#8E8E93"),
+                        theme.text("请查看日志文件获取详细信息", size=13, color="#8E8E93"),
                     ],
                     alignment=ft.MainAxisAlignment.CENTER,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,

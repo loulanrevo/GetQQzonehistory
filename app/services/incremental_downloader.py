@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Optional
@@ -13,9 +14,12 @@ import httpx
 import app.config as cfg
 from app.api.qzone import (
     RateLimiter,
+    _apply_detail_content,
+    _msg_needs_detail,
+    _parse_pics_and_videos,
     fetch_all_board_messages,
-    fetch_all_messages,
     fetch_friends,
+    fetch_message_list_only,
     fetch_single_message,
     smart_merge_messages,
 )
@@ -74,17 +78,21 @@ class CachedMessage:
 
     topic_id: str
     content_hash: str
-    time_str: str
-    has_full_content: bool
-    pic_count: int
-    video_count: int
-    comment_count: int
-    last_updated: str
+    content_prefix_hash: str
+    content_length: int = 0
+    time_str: str = ""
+    has_full_content: bool = False
+    pic_count: int = 0
+    video_count: int = 0
+    comment_count: int = 0
+    last_updated: str = ""
 
     def to_dict(self) -> dict:
         return {
             "topic_id": self.topic_id,
             "content_hash": self.content_hash,
+            "content_prefix_hash": self.content_prefix_hash,
+            "content_length": self.content_length,
             "time_str": self.time_str,
             "has_full_content": self.has_full_content,
             "pic_count": self.pic_count,
@@ -98,6 +106,8 @@ class CachedMessage:
         return cls(
             topic_id=data.get("topic_id", ""),
             content_hash=data.get("content_hash", ""),
+            content_prefix_hash=data.get("content_prefix_hash", ""),
+            content_length=data.get("content_length", 0),
             time_str=data.get("time_str", ""),
             has_full_content=data.get("has_full_content", False),
             pic_count=data.get("pic_count", 0),
@@ -304,11 +314,30 @@ class IncrementalDownloader:
                 except Exception:
                     pass
 
+    def _compute_content_fingerprint(self, content: str | None) -> str:
+        """计算内容前缀指纹。
+
+        QQ 空间列表接口返回的长说说默认是截断版本，但截断点之前的前缀文本
+        通常是稳定的。用前缀指纹做变更判断，可以避免"本地完整内容 vs 列表
+        截断内容"导致的误判，从而减少不必要的详情 API 调用。
+        """
+        text = (content or "").strip()
+        # 只取前 120 个字符作为前缀；列表接口的截断阈值经验上在 150 字左右
+        prefix = text[:120]
+        # 归一化：去除空白和常见截断提示词，降低格式差异导致的 hash 变化
+        prefix = re.sub(r"\s+", "", prefix)
+        for marker in ("查看全文", "展开全文", "全文"):
+            prefix = prefix.replace(marker, "")
+        return hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:32]
+
     def _compute_message_hash(self, msg: Message) -> str:
-        """计算消息内容的哈希值。"""
-        content = msg.content or ""
-        # 包含关键字段以确保检测到变更
-        data = f"{content}|{msg.pic_total}|{len(msg.videos)}|{len(msg.comments)}"
+        """计算消息内容的哈希值。
+
+        基于内容前缀指纹 + 元数据，而不是完整内容。因为列表接口返回的内容
+        是截断的，用完整内容做 hash 会导致已补全的消息每次都被判定为"变更"。
+        """
+        prefix_hash = self._compute_content_fingerprint(msg.content)
+        data = f"{prefix_hash}|{msg.pic_total}|{len(msg.videos)}|{len(msg.comments)}"
         return hashlib.sha256(data.encode("utf-8")).hexdigest()[:32]
 
     def _message_to_cache(self, msg: Message) -> CachedMessage:
@@ -316,6 +345,8 @@ class IncrementalDownloader:
         return CachedMessage(
             topic_id=msg.topic_id or "",
             content_hash=self._compute_message_hash(msg),
+            content_prefix_hash=self._compute_content_fingerprint(msg.content),
+            content_length=len(msg.content or ""),
             time_str=str(msg.time) if msg.time else "",
             has_full_content=msg.has_full_content,
             pic_count=len(msg.images),
@@ -411,8 +442,14 @@ class IncrementalDownloader:
     ) -> bool:
         """校验当前请求格式与本地存储是否一致。
 
+        关键修复：sync_messages 传 (msg_formats, [])，sync_board_messages 传
+        ([], board_formats)。旧版会对空列表也做比对，导致两个方法互相覆盖
+        对方的格式存储，形成"每次都判定格式变更 → 每次全量同步"的死循环。
+
+        修复策略：空列表表示"本次不校验该类型"，跳过比对并保留已存储的值。
+
         Returns:
-            True 如果一致，False 如果不一致需要重新获取
+            True 如果一致（或本次不校验），False 如果不一致需要重新获取
         """
         stored = self._load_request_formats()
         if stored is None:
@@ -422,33 +459,52 @@ class IncrementalDownloader:
 
         stored_msg_formats, stored_board_formats = stored
 
-        # 计算哈希并比对
-        current_msg_hashes = {f.compute_hash() for f in current_msg_formats}
-        stored_msg_hashes = {f.compute_hash() for f in stored_msg_formats}
-        current_board_hashes = {f.compute_hash() for f in current_board_formats}
-        stored_board_hashes = {f.compute_hash() for f in stored_board_formats}
+        # 只校验非空的格式列表；空列表表示本次不校验该类型
+        # 额外修复：如果存储中某类型为空但当前非空，是旧版 bug 导致的残缺数据
+        # （sync_messages 和 sync_board_messages 互相覆盖），自动修复而非触发全量同步
+        msg_match = True
+        if current_msg_formats:
+            if not stored_msg_formats:
+                log("[增量] 检测到说说格式存储为空(旧版bug残留)，自动修复", "info")
+            else:
+                current_msg_hashes = {f.compute_hash() for f in current_msg_formats}
+                stored_msg_hashes = {f.compute_hash() for f in stored_msg_formats}
+                msg_match = current_msg_hashes == stored_msg_hashes
+                if not msg_match:
+                    log("[增量] 说说请求格式已变更，需要更新", "warning")
+                    diff_current = current_msg_hashes - stored_msg_hashes
+                    diff_stored = stored_msg_hashes - current_msg_hashes
+                    if diff_current:
+                        log(f"[增量] 新增格式哈希: {list(diff_current)[:2]}", "debug")
+                    if diff_stored:
+                        log(f"[增量] 移除格式哈希: {list(diff_stored)[:2]}", "debug")
 
-        msg_match = current_msg_hashes == stored_msg_hashes
-        board_match = current_board_hashes == stored_board_hashes
-
-        if not msg_match:
-            log("[增量] 说说请求格式已变更，需要更新", "warning")
-            diff_current = current_msg_hashes - stored_msg_hashes
-            diff_stored = stored_msg_hashes - current_msg_hashes
-            if diff_current:
-                log(f"[增量] 新增格式哈希: {list(diff_current)[:2]}", "debug")
-            if diff_stored:
-                log(f"[增量] 移除格式哈希: {list(diff_stored)[:2]}", "debug")
-
-        if not board_match:
-            log("[增量] 留言板请求格式已变更，需要更新", "warning")
+        board_match = True
+        if current_board_formats:
+            if not stored_board_formats:
+                log("[增量] 检测到留言板格式存储为空(旧版bug残留)，自动修复", "info")
+            else:
+                current_board_hashes = {f.compute_hash() for f in current_board_formats}
+                stored_board_hashes = {f.compute_hash() for f in stored_board_formats}
+                board_match = current_board_hashes == stored_board_hashes
+                if not board_match:
+                    log("[增量] 留言板请求格式已变更，需要更新", "warning")
 
         if msg_match and board_match:
             log("[增量] 请求格式校验通过，与本地存储一致", "info")
+            # 即使匹配，也保存一次以修复旧版 bug 残留的空格式
+            if (current_msg_formats and not stored_msg_formats) or \
+               (current_board_formats and not stored_board_formats):
+                save_msg = current_msg_formats if current_msg_formats else stored_msg_formats
+                save_board = current_board_formats if current_board_formats else stored_board_formats
+                self._save_request_formats(save_msg, save_board)
             return True
 
         # 格式不一致，更新本地存储
-        self._save_request_formats(current_msg_formats, current_board_formats)
+        # 保留未变更的格式（空列表时用已存储的值），避免互相覆盖
+        save_msg = current_msg_formats if current_msg_formats else stored_msg_formats
+        save_board = current_board_formats if current_board_formats else stored_board_formats
+        self._save_request_formats(save_msg, save_board)
         return False
 
     def _find_changed_messages(
@@ -457,6 +513,13 @@ class IncrementalDownloader:
         cached_messages: list[CachedMessage],
     ) -> tuple[list[Message], list[Message], list[CachedMessage]]:
         """对比获取到的消息与本地缓存，找出新增和变更的消息。
+
+        判定逻辑（优先级从高到低）：
+        1. 本地无此消息 → 新增（需要详情）
+        2. 本地已有完整内容且内容长度 >= 列表返回长度 → 跳过（本地已完整）
+        3. 前缀不同 → 内容真正变更（需要详情）
+        4. 前缀相同但本地不完整且内容看起来截断 → 继续补全（需要详情）
+        5. 其他情况 → 跳过
 
         Returns:
             (新增消息列表, 变更消息列表, 需要移除的缓存列表)
@@ -478,13 +541,31 @@ class IncrementalDownloader:
                 new_messages.append(msg)
                 continue
 
-            current_hash = self._compute_message_hash(msg)
-            if current_hash != cached.content_hash:
-                log(f"[增量] 消息 {tid} 内容已变更，标记更新", "debug")
+            current_prefix_hash = self._compute_content_fingerprint(msg.content)
+            fetched_content_len = len(msg.content or "")
+
+            # 核心优化：如果本地已有完整内容，且本地内容长度 >= 列表返回的长度，
+            # 说明本地版本已经不比列表差（甚至更完整），不需要再请求详情。
+            # 列表接口返回的是截断版，本地完整版必然 >= 列表版长度。
+            if cached.has_full_content and cached.content_length >= fetched_content_len:
+                continue
+
+            # 如果前缀不同，说明内容真正发生了变更
+            if current_prefix_hash != cached.content_prefix_hash:
+                log(f"[增量] 消息 {tid} 内容前缀变更，标记更新", "debug")
                 changed_messages.append(msg)
-            elif not msg.has_full_content and cached.has_full_content:
-                # 本地标记为完整但新获取的不是，可能数据丢失
-                log(f"[增量] 消息 {tid} 完整内容标记异常", "warning")
+                continue
+
+            # 前缀相同：如果本地不完整，且列表返回的内容看起来被截断，尝试补全
+            if not cached.has_full_content:
+                if any(_msg_needs_detail(msg)):
+                    log(f"[增量] 消息 {tid} 本地内容不完整(本地{cached.content_length}字/列表{fetched_content_len}字)，继续补全", "debug")
+                    changed_messages.append(msg)
+                continue
+
+            # 本地标记完整但内容长度比列表短（异常情况），尝试补全
+            if cached.content_length < fetched_content_len:
+                log(f"[增量] 消息 {tid} 本地内容短于列表(本地{cached.content_length}字/列表{fetched_content_len}字)，补全", "debug")
                 changed_messages.append(msg)
 
         # 找出本地有但远端已删除的消息
@@ -556,15 +637,23 @@ class IncrementalDownloader:
         login_uin: str,
         progress_callback: Optional[Callable] = None,
     ) -> list[Message]:
-        """增量同步说说数据。
+        """增量同步说说数据（真正增量版）。
+
+        核心改进（相比旧版）：
+        1. 使用 fetch_message_list_only 仅拉取列表，不再在列表阶段全量补全详情
+        2. 本地已有完整内容的消息直接保留，不重复请求详情接口
+        3. 仅对"新增 / 内容真正变更 / 本地仍不完整"的消息请求详情
+        4. 详情补全后立即持久化到 qzone_data.json，避免中间失败丢失成果
+        5. 缓存记录 content_length，用长度对比精准判断是否需要补全
 
         流程：
-        1. 加载本地状态
+        1. 加载本地状态与已有完整数据
         2. 校验请求格式
-        3. 获取远端数据
-        4. 对比差异
-        5. 合并更新
-        6. 保存状态
+        3. 仅拉取列表（不触发详情）
+        4. 对比差异：新增 / 变更 / 已完整可跳过
+        5. 合并：以本地完整内容为主，列表数据补充元数据
+        6. 按需补全详情（仅对需要的消息）
+        7. 持久化完整数据 + 更新缓存状态
         """
         log_section("增量同步说说")
 
@@ -579,28 +668,51 @@ class IncrementalDownloader:
             log("[增量] 请求格式变更，执行全量同步", "warning")
             has_local = False
 
-        # 3. 获取远端数据（使用限流器包装）
-        async def _fetch_with_rate_limit():
+        # 3. 仅拉取列表（不触发详情补全）——这是减少 API 调用的关键
+        async def _fetch_list_with_rate_limit():
             async with self.rate_limiter:
-                return await fetch_all_messages(client, cookies, login_uin, progress_callback)
+                return await fetch_message_list_only(client, cookies, login_uin, progress_callback)
 
         try:
-            fetched_messages = await self.retry_handler.execute(_fetch_with_rate_limit)
+            fetched_messages = await self.retry_handler.execute(_fetch_list_with_rate_limit)
         except Exception as e:
-            log(f"[增量] 获取说说数据失败: {e}", "error")
+            log(f"[增量] 获取说说列表失败: {e}", "error")
             if has_local:
                 log("[增量] 使用本地缓存数据", "warning")
                 return self._restore_messages_from_cache(self.state.cached_messages)
             raise
 
-        if not has_local:
-            # 首次同步，直接保存全部
-            log(f"[增量] 首次同步，保存 {len(fetched_messages)} 条说说", "info")
-            self.state.cached_messages = [self._message_to_cache(m) for m in fetched_messages]
-            self._save_state()
-            return fetched_messages
+        if not fetched_messages:
+            log("[增量] 未获取到说说数据", "warning")
+            if has_local:
+                return self._restore_messages_from_cache(self.state.cached_messages)
+            return []
 
-        # 4. 对比差异
+        # 4. 加载本地已有完整内容
+        existing = self._restore_messages_from_cache(self.state.cached_messages) if has_local else []
+        existing_map = {m.topic_id: m for m in existing if m.topic_id}
+
+        if not has_local:
+            # 首次同步：所有消息都来自列表，对需要详情的逐条补全
+            log(f"[增量] 首次同步，共 {len(fetched_messages)} 条说说，按需补全详情", "info")
+            result = list(fetched_messages)
+            result_map = {m.topic_id: m for m in result if m.topic_id}
+
+            msgs_needing_detail = [
+                m for m in result if m.topic_id and any(_msg_needs_detail(m))
+            ]
+            if msgs_needing_detail:
+                log(f"[增量] 首次同步需要补全 {len(msgs_needing_detail)} 条详情", "info")
+                await self._fetch_and_apply_details(client, cookies, msgs_needing_detail, result_map)
+
+            # 持久化完整数据（保留已有的好友数据）
+            self._save_messages_preserving_friends(result)
+            self.state.cached_messages = [self._message_to_cache(m) for m in result]
+            self._save_state()
+            log(f"[增量] 首次同步完成，当前共 {len(result)} 条说说", "success")
+            return result
+
+        # 5. 增量对比
         new_msgs, changed_msgs, removed = self._find_changed_messages(
             fetched_messages, self.state.cached_messages
         )
@@ -610,49 +722,200 @@ class IncrementalDownloader:
             "info",
         )
 
+        # 6. 合并：以本地完整内容为主，列表数据补充元数据和新消息
+        #    使用 smart_merge：existing(有完整内容) 为 primary，fetched(列表) 为 secondary
+        removed_ids = {c.topic_id for c in removed}
+        # 先过滤掉已删除的本地消息
+        existing_to_keep = [m for m in existing if m.topic_id not in removed_ids]
+        merged = smart_merge_messages(existing_to_keep, fetched_messages)
+        result_map = {m.topic_id: m for m in merged if m.topic_id}
+
+        # 如果完全无变化，直接返回本地数据（已含完整内容）
         if not new_msgs and not changed_msgs and not removed:
             log("[增量] 数据无变化，跳过更新", "info")
-            return self._restore_messages_from_cache(self.state.cached_messages)
+            # 仍然持久化一次，确保本地文件与缓存一致
+            self._save_messages_preserving_friends(list(result_map.values()))
+            return list(result_map.values())
 
-        # 5. 合并更新
-        existing = self._restore_messages_from_cache(self.state.cached_messages)
-        all_new = new_msgs + changed_msgs
-        merged = smart_merge_messages(existing, all_new)
+        # 7. 确定需要补全详情的消息
+        #    只对"新增 + 变更"且确实需要详情的消息请求，已有完整内容的跳过
+        msgs_needing_detail = []
+        for msg in new_msgs + changed_msgs:
+            tid = msg.topic_id
+            if not tid:
+                continue
+            result_msg = result_map.get(tid)
+            if result_msg is None:
+                continue
+            # 如果结果消息（合并后）已有完整内容且不需要详情，跳过
+            if result_msg.has_full_content and not any(_msg_needs_detail(result_msg)):
+                continue
+            # 本地内容长度已经 >= 列表长度，说明本地更完整，不需要详情
+            fetched_len = len(msg.content or "")
+            if result_msg.has_full_content and len(result_msg.content or "") >= fetched_len:
+                continue
+            msgs_needing_detail.append(result_msg)
 
-        # 对变更的消息，尝试获取完整内容
-        if changed_msgs:
-            log_step("增量补全", f"对 {len(changed_msgs)} 条变更消息获取详情")
-            for idx, msg in enumerate(changed_msgs):
-                if msg.topic_id:
-                    try:
-                        host_uin = ""
-                        if msg.user and hasattr(msg.user, 'uin'):
-                            host_uin = msg.user.uin or ""
-                        async with self.rate_limiter:
-                            detail_data = await fetch_single_message(
-                                client, cookies, msg.topic_id,
-                                host_uin=host_uin,
-                                need_full_content=True,
-                            )
-                        if detail_data and detail_data.get("code") == 0:
-                            from app.api.qzone import _apply_detail_content
-                            detail = detail_data.get("data", {}) or detail_data
-                            for m in merged:
-                                if m.topic_id == msg.topic_id:
-                                    _apply_detail_content(m, detail, raw_response=detail_data)
-                                    break
-                    except Exception as e:
-                        log(f"[增量] 获取详情失败 {msg.topic_id}: {e}", "warning")
+        if msgs_needing_detail:
+            log_step(
+                "增量补全",
+                f"对 {len(msgs_needing_detail)} 条消息获取完整内容（受官方接口限制，将逐条请求，触发限流可稍后重试）",
+            )
+            await self._fetch_and_apply_details(client, cookies, msgs_needing_detail, result_map)
 
-                if idx % 5 == 0:
-                    await asyncio.sleep(0.3)
-
-        # 6. 更新缓存状态
-        self.state.cached_messages = [self._message_to_cache(m) for m in merged]
+        # 8. 持久化完整数据 + 更新缓存状态
+        result = list(result_map.values())
+        self._save_messages_preserving_friends(result)
+        self.state.cached_messages = [self._message_to_cache(m) for m in result]
         self._save_state()
 
-        log(f"[增量] 同步完成，当前共 {len(merged)} 条说说", "success")
-        return merged
+        log(f"[增量] 同步完成，当前共 {len(result)} 条说说", "success")
+        return result
+
+    async def _fetch_and_apply_details(
+        self,
+        client: httpx.AsyncClient,
+        cookies: dict,
+        msgs_to_detail: list[Message],
+        result_map: dict[str, Message],
+    ):
+        """对指定消息批量获取详情并应用到结果中。
+
+        包含限流控制、断点续传、图片/视频补全。被限流时自动退避，
+        连续限流达到阈值时暂停，剩余消息留待下次同步。
+        """
+        if not msgs_to_detail:
+            return
+
+        detail_rate_limiter = RateLimiter(max_requests=3, time_window=2.0, min_interval=0.5)
+        consecutive_rate_limits = 0
+        MAX_CONSECUTIVE_RATE_LIMITS = 5
+        DETAIL_BATCH_SIZE = 5
+        DETAIL_BATCH_DELAY = 2.0
+        completed = 0
+        failed = 0
+
+        for idx, msg in enumerate(msgs_to_detail):
+            need_expand, need_pics, need_videos = _msg_needs_detail(msg)
+            content_len = len(msg.content or "") if msg.content else 0
+            log(
+                f"[详情] {idx + 1}/{len(msgs_to_detail)} | topicId={msg.topic_id} | "
+                f"展开={need_expand} 图片{len(msg.images)}/{msg.pic_total} 视频{len(msg.videos)}个 | 内容{content_len}字",
+                "debug",
+            )
+
+            host_uin = msg.user.uin if msg.user else ""
+
+            try:
+                await detail_rate_limiter.acquire()
+                detail_data = await fetch_single_message(
+                    client, cookies, msg.topic_id,
+                    host_uin=host_uin,
+                    need_full_content=need_expand,
+                )
+
+                # 检测限流
+                is_rate_limited = False
+                if detail_data is None:
+                    is_rate_limited = True
+                elif detail_data.get("code") != 0:
+                    msg_text = detail_data.get("message", "")
+                    if "使用人数过多" in msg_text or "频繁" in msg_text or "限制" in msg_text:
+                        is_rate_limited = True
+
+                if is_rate_limited:
+                    consecutive_rate_limits += 1
+                    if consecutive_rate_limits >= MAX_CONSECUTIVE_RATE_LIMITS:
+                        log(
+                            f"[API限流] 连续{MAX_CONSECUTIVE_RATE_LIMITS}次被限流，暂停详情获取。"
+                            f"已处理 {idx}/{len(msgs_to_detail)} 条，剩余下次继续",
+                            "warning",
+                        )
+                        break
+                    extra_delay = cfg.RETRY_DELAY_BASE * (2 ** min(consecutive_rate_limits, 4))
+                    log(f"[API限流] 详情获取被限流，额外等待 {extra_delay:.1f} 秒", "warning")
+                    await asyncio.sleep(extra_delay)
+                    continue
+                else:
+                    consecutive_rate_limits = max(0, consecutive_rate_limits - 1)
+
+                if detail_data and detail_data.get("code") == 0:
+                    detail = detail_data.get("data", {}) or detail_data
+
+                    if need_expand:
+                        _apply_detail_content(msg, detail, raw_response=detail_data)
+
+                    if need_pics or need_videos:
+                        detail_images, detail_videos = _parse_pics_and_videos(detail)
+                        if not detail_images and not detail_videos:
+                            detail_images, detail_videos = _parse_pics_and_videos(detail_data)
+                        if need_pics and detail_images:
+                            merged_images = list(dict.fromkeys(msg.images + detail_images))
+                            msg.images = merged_images
+                        if need_videos and detail_videos:
+                            existing_urls = {v.url for v in msg.videos if v.url}
+                            for dv in detail_videos:
+                                if dv.url and dv.url not in existing_urls:
+                                    msg.videos.append(dv)
+                                    existing_urls.add(dv.url)
+
+                    completed += 1
+                else:
+                    failed += 1
+                    log(f"[详情] 获取失败 topicId={msg.topic_id}", "warning")
+
+            except Exception as e:
+                failed += 1
+                log(f"[详情] 获取异常 topicId={msg.topic_id}: {e}", "error")
+
+            # 批次间休息
+            if (idx + 1) % DETAIL_BATCH_SIZE == 0 and idx < len(msgs_to_detail) - 1:
+                log(f"[详情] 批次休息 {DETAIL_BATCH_DELAY:.1f}秒(已处理{idx + 1}/{len(msgs_to_detail)})", "debug")
+                await asyncio.sleep(DETAIL_BATCH_DELAY)
+
+        log(f"[详情] 补全完成: 成功 {completed} 条, 失败 {failed} 条", "success")
+
+    def _save_messages_preserving_friends(self, messages: list[Message]):
+        """将消息保存到 qzone_data.json，保留已有的好友数据。
+
+        增量同步后立即持久化完整内容，避免依赖外部调用 save_full_data。
+        加载已有数据 -> 替换消息 -> 原子写入。
+        """
+        try:
+            existing_data = self._data_store.load()
+            qzone_data = QzoneData()
+            qzone_data.save_path = self.save_path
+            qzone_data.messages = messages
+            # 保留已有的登录用户和好友数据
+            if existing_data:
+                qzone_data.now_login_user = existing_data.now_login_user
+                qzone_data.friends = existing_data.friends
+            self._data_store.save(qzone_data)
+        except Exception as e:
+            log(f"[增量] 持久化消息数据失败: {e}", "error")
+
+    def _save_board_messages_preserving(self, board_messages: list[Message]):
+        """将留言板消息保存到 qzone_data.json，保留已有的说说和好友数据。
+
+        加载已有数据 -> 保留说说(msg_type != "留言") -> 替换留言 -> 原子写入。
+        """
+        try:
+            existing_data = self._data_store.load()
+            qzone_data = QzoneData()
+            qzone_data.save_path = self.save_path
+            # 保留已有的说说消息
+            if existing_data and existing_data.messages:
+                say_messages = [m for m in existing_data.messages if m.msg_type != "留言"]
+                qzone_data.messages = say_messages + board_messages
+            else:
+                qzone_data.messages = board_messages
+            # 保留已有的登录用户和好友数据
+            if existing_data:
+                qzone_data.now_login_user = existing_data.now_login_user
+                qzone_data.friends = existing_data.friends
+            self._data_store.save(qzone_data)
+        except Exception as e:
+            log(f"[增量] 持久化留言板数据失败: {e}", "error")
 
     async def sync_board_messages(
         self,
@@ -660,7 +923,11 @@ class IncrementalDownloader:
         cookies: dict,
         progress_callback: Optional[Callable] = None,
     ) -> list[Message]:
-        """增量同步留言板数据。"""
+        """增量同步留言板数据。
+
+        改进：合并后立即持久化到 qzone_data.json（保留说说和好友数据），
+        避免依赖外部 save_full_data 调用。
+        """
         log_section("增量同步留言板")
 
         has_local = self._load_state()
@@ -681,11 +948,12 @@ class IncrementalDownloader:
             log(f"[增量] 获取留言板数据失败: {e}", "error")
             if has_local:
                 log("[增量] 使用本地缓存留言板数据", "warning")
-                return self._restore_messages_from_cache(self.state.cached_board_messages)
+                return self._restore_board_messages_from_cache(self.state.cached_board_messages)
             raise
 
         if not has_local:
             log(f"[增量] 首次同步留言板，保存 {len(fetched_messages)} 条", "info")
+            self._save_board_messages_preserving(fetched_messages)
             self.state.cached_board_messages = [self._message_to_cache(m) for m in fetched_messages]
             self._save_state()
             return fetched_messages
@@ -699,14 +967,17 @@ class IncrementalDownloader:
             "info",
         )
 
-        if not new_msgs and not changed_msgs:
+        if not new_msgs and not changed_msgs and not removed:
             log("[增量] 留言板数据无变化", "info")
             return self._restore_board_messages_from_cache(self.state.cached_board_messages)
 
-        existing = self._restore_board_messages_from_cache(self.state.cached_board_messages)
-        all_new = new_msgs + changed_msgs
-        merged = smart_merge_messages(existing, all_new)
+        existing_board = self._restore_board_messages_from_cache(self.state.cached_board_messages)
+        removed_ids = {c.topic_id for c in removed}
+        existing_to_keep = [m for m in existing_board if m.topic_id not in removed_ids]
+        merged = smart_merge_messages(existing_to_keep, fetched_messages)
 
+        # 立即持久化（保留说说和好友数据）
+        self._save_board_messages_preserving(merged)
         self.state.cached_board_messages = [self._message_to_cache(m) for m in merged]
         self._save_state()
 

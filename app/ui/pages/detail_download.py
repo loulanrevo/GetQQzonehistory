@@ -132,6 +132,15 @@ def _create_detail_download_impl(
             theme.page_title("补全截断说说"),
             ft.Container(height=8),
             theme.page_subtitle("检测本地数据中被截断的说说，并增量下载完整内容"),
+            ft.Container(height=12),
+            theme.callout(
+                "受 QQ 空间官方接口限制，列表中的长说说默认只返回截断文本，完整内容必须逐条请求详情接口。"
+                "详情接口存在频率限制，因此软件采用 1.5 秒间隔逐步补全，并自动保存进度。"
+                "如果中途触发限流，稍后重新登录即可继续自动补全，无需重复下载已处理的内容。",
+                icon=ft.Icons.INFO_OUTLINE_ROUNDED,
+                color=theme.COLORS["teal"],
+                variant="light",
+            ),
             ft.Container(height=24),
             ft.Container(
                 content=ft.Column(
@@ -141,7 +150,7 @@ def _create_detail_download_impl(
                                 ft.Icon(
                                     ft.Icons.DATA_OBJECT_ROUNDED,
                                     size=18,
-                                    color=theme.COLORS["blue"],
+                                    color=theme.COLORS["teal"],
                                 ),
                                 theme.section_title("数据统计"),
                             ],
@@ -225,9 +234,9 @@ def _create_detail_download_impl(
             ),
             ft.Container(height=12),
             theme.callout(
-                "提示：每次请求间隔 1.5 秒以避免触发限流。支持断点续传，可随时停止并继续。",
+                "提示：每次请求间隔 1.5 秒以避免触发限流。支持断点续传，可随时停止并继续；已处理的内容不会重复下载。",
                 icon=ft.Icons.INFO_OUTLINE_ROUNDED,
-                color=theme.COLORS["blue"],
+                color=theme.COLORS["teal"],
                 variant="light",
             ),
         ],
